@@ -81,7 +81,7 @@
     "@types/node": "26.6.11",
     "@types/serve-handler": "6.1.4",
     "@vitest/coverage-v8": "5.1.2",
-    "eslint": "10.15.0",
+    "eslint": "10.16.0",
     "get-port-please": "3.2.0",
     "magic-regexp": "0.11.2",
     "postcss": "8.5.34",
