@@ -4,7 +4,7 @@ import type { FontFamilyManualOverride, FontFamilyProviderOverride, FontlessOpti
 
 import type { FontFaceResolution } from './utils'
 import { createUnifont } from 'unifont'
-import { addLocalFallbacks, isSystemFontFamily } from './css/parse'
+import { addLocalFallbacks, isEmojiFontFamily, isSystemFontFamily } from './css/parse'
 import { defaultValues } from './defaults'
 import { logger as defaultLogger } from './logger'
 import { normalizeAxisValues, normalizeGlyphs } from './subset'
@@ -296,10 +296,12 @@ export async function createResolver(context: ResolverContext): Promise<Resolver
     }
     const category = fallbackOptions?.generic ?? providerFallbacks?.find(fallback => fallback in normalizedDefaults.fallbacks) as GenericCSSFamily | undefined
     const defaults = normalizedDefaults.fallbacks[category || 'sans-serif']
-    if (fallbackOptions?.fallbacks.length) {
+    // Emoji faces would render the space and the digits at their own widths.
+    const concrete = fallbackOptions?.fallbacks.filter(fallback => !isEmojiFontFamily(fallback)) ?? []
+    if (concrete.length) {
       return [
         ...new Set([
-          ...fallbackOptions.fallbacks,
+          ...concrete,
           ...defaults,
         ]),
       ]

@@ -240,6 +240,28 @@ describe('parsing css', () => {
     ])
   })
 
+  it('should stop extracting families at the first generic family when asked', () => {
+    const ast = parse(`:root { font-family: ui-sans-serif, Inter, Roboto, sans-serif, 'Apple Color Emoji' } .other { font-family: 'Inter', Roboto, sans-serif }`, { positions: true })
+
+    const untilGeneric: string[][] = []
+    const all: string[][] = []
+    walk(ast, {
+      visit: 'Declaration',
+      enter(node) {
+        untilGeneric.push(extractFontFamilies(node, { untilGeneric: true }))
+        all.push(extractFontFamilies(node))
+      },
+    })
+    expect(untilGeneric).toEqual([
+      ['Inter', 'Roboto'],
+      ['Inter', 'Roboto'],
+    ])
+    expect(all).toEqual([
+      ['Inter', 'Roboto', 'Apple Color Emoji'],
+      ['Inter', 'Roboto'],
+    ])
+  })
+
   it('should handle nested CSS', async () => {
     const expected = await transform(`.parent { div { font-family: 'Poppins'; } p { font-family: 'Poppins'; @media (min-width: 768px) { @media (prefers-reduced-motion: reduce) { a { font-family: 'Lato'; } } } } }`)
     expect(expected).toMatchInlineSnapshot(`

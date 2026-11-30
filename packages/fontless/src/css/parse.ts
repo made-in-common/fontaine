@@ -75,6 +75,11 @@ export function isSystemFontFamily(fontFamily: string): boolean {
   return systemFontFamilies.has(fontFamily.toLowerCase())
 }
 
+/** Whether a font family name refers to an emoji family. */
+export function isEmojiFontFamily(fontFamily: string): boolean {
+  return /emoji/i.test(fontFamily)
+}
+
 /* Global values */
 const globalCSSValues = new Set([
   'inherit',
@@ -119,12 +124,25 @@ export function extractEndOfFirstFamily(node: Declaration): number | undefined {
   return value.children.last!.loc!.end.offset!
 }
 
-export function extractFontFamilies(node: Declaration): string[] {
+/**
+ * Family names declared in a `font-family` value, in order.
+ *
+ * `untilGeneric` stops at the first generic family declared after a named family.
+ */
+export function extractFontFamilies(node: Declaration, options: { untilGeneric?: boolean } = {}): string[] {
   const families = [] as string[]
   // Use buffer strategy to handle unquoted 'minified' font-family names
   let buffer = ''
+  let seenFamily = false
   for (const child of parseValue(node).children) {
+    if (child.type === 'Identifier' && genericCSSFamilies.has(child.name as GenericCSSFamily)) {
+      if (options.untilGeneric && seenFamily) {
+        break
+      }
+      continue
+    }
     if (child.type === 'Identifier' && isFamilyName(child.name)) {
+      seenFamily = true
       buffer = buffer
         ? `${buffer} ${child.name}`
         : child.name
@@ -137,6 +155,7 @@ export function extractFontFamilies(node: Declaration): string[] {
       buffer = (`${buffer} ${child.value}${child.unit}`).trim()
     }
     if (child.type === 'String') {
+      seenFamily = true
       families.push(child.value)
     }
   }

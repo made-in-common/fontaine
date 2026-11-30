@@ -299,8 +299,9 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
           return
         }
 
-        // Only add @font-face for the first font-family in the list and treat the rest as fallbacks
-        const [fontFamily, ...fallbacks] = extractFontFamilies(node)
+        // Only the first font-family gets an @font-face. A family declared after the generic family
+        // only covers the characters it lacks, so it cannot be promoted ahead of it.
+        const [fontFamily, ...fallbacks] = extractFontFamilies(node, { untilGeneric: true })
         if (!fontFamily || fallbacks.some(f => f.startsWith(`${fontFamily} Fallback: `))) {
           return
         }
