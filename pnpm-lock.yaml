@@ -196,7 +196,7 @@ importers:
     devDependencies:
       '@antfu/eslint-config':
         specifier: 10.0.0
-        version: 10.0.0(@typescript-eslint/typescript-estree@8.74.0(supports-color@10.2.2)(typescript@6.0.3))(@typescript-eslint/utils@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@vitest/coverage-v8@5.1.2)(@vue/compiler-sfc@3.5.47)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(vitest@5.1.2)
+        version: 10.0.0(@typescript-eslint/typescript-estree@8.74.0(supports-color@10.2.2)(typescript@6.0.3))(@typescript-eslint/utils@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@vue/compiler-sfc@3.5.47)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(vitest@5.1.2)
       eslint:
         specifier: 10.16.0
         version: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
@@ -254,7 +254,7 @@ importers:
         version: 6.1.4
       '@vitest/coverage-v8':
         specifier: 5.1.2
-        version: 5.1.2(@vitejs/devtools@0.7.6)(esbuild@0.28.2)(vite@8.4.1)(vitest@5.1.2)
+        version: 5.1.2(vitest@5.1.2)
       eslint:
         specifier: 10.16.0
         version: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
@@ -333,7 +333,7 @@ importers:
         version: 6.1.1(@vitejs/devtools@0.7.6)(esbuild@0.28.2)(vite@8.4.1)(vue@3.5.47(typescript@6.0.3))
       '@vitest/coverage-v8':
         specifier: 5.1.2
-        version: 5.1.2(@vitejs/devtools@0.7.6)(esbuild@0.28.2)(vite@8.4.1)(vitest@5.1.2)
+        version: 5.1.2(vitest@5.1.2)
       devframe:
         specifier: 1.4.0
         version: 1.4.0(@devframes/agentic@1.2.3)(cac@7.1.1)(srvx@1.0.8)
@@ -13888,7 +13888,7 @@ snapshots:
       rxjs: 7.8.2
       tslib: 2.8.1
 
-  '@antfu/eslint-config@10.0.0(@typescript-eslint/typescript-estree@8.74.0(supports-color@10.2.2)(typescript@6.0.3))(@typescript-eslint/utils@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@vitest/coverage-v8@5.1.2)(@vue/compiler-sfc@3.5.47)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(vitest@5.1.2)':
+  '@antfu/eslint-config@10.0.0(@typescript-eslint/typescript-estree@8.74.0(supports-color@10.2.2)(typescript@6.0.3))(@typescript-eslint/utils@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@vue/compiler-sfc@3.5.47)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(vitest@5.1.2)':
     dependencies:
       '@antfu/install-pkg': 2.1.0
       '@clack/prompts': 1.9.0
@@ -13898,7 +13898,7 @@ snapshots:
       '@stylistic/eslint-plugin': 5.10.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       '@typescript-eslint/eslint-plugin': 8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       '@typescript-eslint/parser': 8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      '@vitest/eslint-plugin': 1.6.28(@typescript-eslint/eslint-plugin@8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@vitest/coverage-v8@5.1.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(vitest@5.1.2)
+      '@vitest/eslint-plugin': 1.6.28(@typescript-eslint/eslint-plugin@8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(vitest@5.1.2)
       ansis: 4.5.0
       cac: 7.1.1
       eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
@@ -13932,7 +13932,6 @@ snapshots:
       - '@typescript-eslint/typescript-estree'
       - '@typescript-eslint/utils'
       - '@typescript/native'
-      - '@vitest/coverage-v8'
       - '@vue/compiler-sfc'
       - oxlint
       - supports-color
@@ -19690,7 +19689,7 @@ snapshots:
       - '@vitejs/devtools'
       - esbuild
 
-  '@vitest/coverage-v8@5.1.2(@vitejs/devtools@0.7.6)(esbuild@0.28.2)(vite@8.4.1)(vitest@5.1.2)':
+  '@vitest/coverage-v8@5.1.2(vitest@5.1.2)':
     dependencies:
       '@bcoe/v8-coverage': 1.0.2
       '@vitest/istanbul-lib-coverage': 2.1.1
@@ -19701,12 +19700,8 @@ snapshots:
       std-env: 4.3.0
       tinyrainbow: 3.2.0
       vitest: 5.1.2(@types/node@26.6.11)(@vitejs/devtools@0.7.6)(@vitest/coverage-v8@5.1.2)(esbuild@0.28.2)(jsdom@27.4.0(@noble/hashes@2.3.0)(supports-color@10.2.2))(vite@8.4.1)
-    transitivePeerDependencies:
-      - '@vitejs/devtools'
-      - esbuild
-      - vite
 
-  '@vitest/eslint-plugin@1.6.28(@typescript-eslint/eslint-plugin@8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@vitest/coverage-v8@5.1.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(vitest@5.1.2)':
+  '@vitest/eslint-plugin@1.6.28(@typescript-eslint/eslint-plugin@8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(vitest@5.1.2)':
     dependencies:
       '@typescript-eslint/scope-manager': 8.74.0
       '@typescript-eslint/utils': 8.74.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
@@ -19717,7 +19712,6 @@ snapshots:
       vitest: 5.1.2(@types/node@26.6.11)(@vitejs/devtools@0.7.6)(@vitest/coverage-v8@5.1.2)(esbuild@0.28.2)(jsdom@27.4.0(@noble/hashes@2.3.0)(supports-color@10.2.2))(vite@8.4.1)
     transitivePeerDependencies:
       - '@typescript/native'
-      - '@vitest/coverage-v8'
       - supports-color
 
   '@vitest/expect@4.1.11':
@@ -27664,7 +27658,7 @@ snapshots:
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 26.6.11
-      '@vitest/coverage-v8': 5.1.2(@vitejs/devtools@0.7.6)(esbuild@0.28.2)(vite@8.4.1)(vitest@5.1.2)
+      '@vitest/coverage-v8': 5.1.2(vitest@5.1.2)
       jsdom: 27.4.0(@noble/hashes@2.3.0)(supports-color@10.2.2)
     transitivePeerDependencies:
       - '@devframes/json-render'
@@ -27690,7 +27684,7 @@ snapshots:
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 26.6.11
-      '@vitest/coverage-v8': 5.1.2(@vitejs/devtools@0.7.6)(esbuild@0.28.2)(vite@8.4.1)(vitest@5.1.2)
+      '@vitest/coverage-v8': 5.1.2(vitest@5.1.2)
       jsdom: 27.4.0(@noble/hashes@2.3.0)(supports-color@10.2.2)
     transitivePeerDependencies:
       - '@vitejs/devtools'
