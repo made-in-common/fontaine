@@ -1,4 +1,4 @@
-import type { Atrule, CssNode } from 'css-tree'
+import type { Atrule, CssNode, List, StyleSheet } from 'css-tree'
 import type { ParsedFontFace } from './css'
 import type { FontCategory } from './fallbacks'
 import { readFile } from 'node:fs/promises'
@@ -89,7 +89,7 @@ interface CssImport {
   end: number
 }
 
-const RELEVANT_CSS_RE = /@font-face|@import|font-family/i
+const RELEVANT_CSS_RE = /@font-face|@import|(?:^|[^\w-])font-family\s*(?:\/\*[^*]*(?:\*+[^/*][^*]*)*\*+\/\s*)*:/i
 const IMPORTED_CSS_RE = /@font-face|@import/i
 
 const SCSS_RE = createRegExp(
@@ -255,71 +255,82 @@ export const FontaineTransform: ReturnType<typeof createUnplugin<FontaineTransfo
     transform: {
       filter: {
         id: [CSS_RE],
+        code: [RELEVANT_CSS_RE],
       },
       async handler(code, id) {
-        if (!RELEVANT_CSS_RE.test(code))
-          return
-
         let s: MagicString | undefined
         const inserted = new Set<string>()
 
         const ast = parse(SCSS_RE.test(id)
           ? blankLineComments(code)
-          : code, PARSE_OPTIONS)
+          : code, PARSE_OPTIONS) as StyleSheet
 
         const fontFaces: Array<ParsedFontFace & { importer: string, prefix: string }> = []
         const imports: CssImport[] = []
         const queue: Array<{ specifier: string, importer: string }> = []
         const collectImports = isAbsolute(id)
 
-        const collectAtrule = (node: Atrule, importer: string, insertionIndex?: number) => {
-          const name = node.name.toLowerCase()
-          if (name === 'font-face') {
-            for (const face of parseFontFaceRule(node)) {
-              fontFaces.push(insertionIndex === undefined
-                ? { ...face, importer, prefix: '' }
-                : {
-                    ...face,
-                    index: insertionIndex,
-                    importer,
-                    prefix: '\n',
-                  })
-            }
-            return walk.skip
-          }
-          if (name === 'import') {
-            if (insertionIndex !== undefined || collectImports) {
-              const cssImport = extractCssImport(node)
-              if (cssImport) {
-                if (insertionIndex === undefined)
-                  imports.push(cssImport)
-                else
-                  queue.push({ specifier: cssImport.specifier, importer })
+        function visitChildren(
+          children: List<CssNode>,
+          importer: string,
+          insertionIndex?: number,
+        ) {
+          for (const child of children) {
+            switch (child.type) {
+              case 'Atrule': {
+                const name = child.name.toLowerCase()
+                if (name === 'font-face') {
+                  for (const face of parseFontFaceRule(child)) {
+                    fontFaces.push(insertionIndex === undefined
+                      ? { ...face, importer, prefix: '' }
+                      : {
+                          ...face,
+                          index: insertionIndex,
+                          importer,
+                          prefix: '\n',
+                        })
+                  }
+                }
+                else if (name === 'import') {
+                  if (insertionIndex !== undefined || collectImports) {
+                    const cssImport = extractCssImport(child)
+                    if (cssImport) {
+                      if (insertionIndex === undefined)
+                        imports.push(cssImport)
+                      else
+                        queue.push({ specifier: cssImport.specifier, importer })
+                    }
+                  }
+                }
+                else if (child.block) {
+                  visitChildren(child.block.children, importer, insertionIndex)
+                }
+                break
+              }
+              case 'Rule': {
+                visitChildren(child.block.children, importer, insertionIndex)
+                break
+              }
+              case 'Declaration': {
+                if (insertionIndex !== undefined)
+                  break
+                if (child.property === 'font-family' || (child.property.length === 11 && child.property.toLowerCase() === 'font-family')) {
+                  const value = parseCssValue(child.value, true)
+                  if (value) {
+                    const result = extractFontFamily(value, name => cssWideKeywords.has(name.toLowerCase()))
+                    if (result && !genericCSSFamilies.has(result.family.toLowerCase())) {
+                      s ??= new MagicString(code)
+                      s.appendRight(result.end, `, "${fallbackName(result.family)}"`)
+                    }
+                  }
+                }
+                break
               }
             }
-            return walk.skip
           }
         }
 
-        walk(ast, (node) => {
-          if (node.type === 'Atrule')
-            return collectAtrule(node, id)
-
-          if (node.type !== 'Declaration')
-            return
-
-          if (node.property === 'font-family' || (node.property.length === 11 && node.property.toLowerCase() === 'font-family')) {
-            const value = parseCssValue(node.value, true)
-            if (value) {
-              const result = extractFontFamily(value, name => cssWideKeywords.has(name.toLowerCase()))
-              if (result && !genericCSSFamilies.has(result.family.toLowerCase())) {
-                s ??= new MagicString(code)
-                s.appendRight(result.end, `, "${fallbackName(result.family)}"`)
-              }
-            }
-          }
-          return walk.skip
-        })
+        visitChildren(ast.children, id)
 
         if (imports.length) {
           const insertionIndex = Math.max(...imports.map(i => i.end))
@@ -340,12 +351,9 @@ export const FontaineTransform: ReturnType<typeof createUnplugin<FontaineTransfo
 
             const importedAst = parse(SCSS_RE.test(resolved)
               ? blankLineComments(importedCss)
-              : importedCss, PARSE_OPTIONS)
+              : importedCss, PARSE_OPTIONS) as StyleSheet
 
-            walk(importedAst, {
-              visit: 'Atrule',
-              enter: node => collectAtrule(node, resolved, insertionIndex),
-            })
+            visitChildren(importedAst.children, resolved, insertionIndex)
           }
         }
 

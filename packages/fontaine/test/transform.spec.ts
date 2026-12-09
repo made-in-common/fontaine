@@ -1,6 +1,8 @@
 import type { RollupPlugin } from 'unplugin'
 import type { FontaineTransformOptions } from '../src/transform'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fromUrl } from '@capsizecss/unpack'
 import { fromFile } from '@capsizecss/unpack/fs'
@@ -872,15 +874,21 @@ describe('fontaine transform', () => {
   describe('deferred parsing and early bailout', () => {
     it('should skip parsing when code has no @font-face, @import, or font-family', async () => {
       vi.mocked(parse).mockClear()
-      const css = `.card { display: grid; color: red; background: linear-gradient(red, blue); }`
-      expect(await transform(css, {}, 'app.css')).toBeUndefined()
-      expect(await transform(css, {}, 'app.scss')).toBeUndefined()
+      for (const css of [
+        `.card { display: grid; color: red; background: linear-gradient(red, blue); }`,
+        `:root { --font-family: Poppins; --my-font-family: Inter; }`,
+        `/* font-family */ .font-family-mono { color: red; }`,
+      ]) {
+        expect(await transform(css, {}, 'app.css')).toBeUndefined()
+        expect(await transform(css, {}, 'app.scss')).toBeUndefined()
+      }
       expect(parse).not.toHaveBeenCalled()
     })
 
     it('should parse stylesheets lazily and only re-parse relevant values', async () => {
       vi.mocked(parse).mockClear()
       const result = await transform([
+        '@charset "utf-8";',
         '@media screen {',
         '  .card:where(.active) {',
         '    color: red;',
@@ -891,6 +899,9 @@ describe('fontaine transform', () => {
         '.title {',
         '  FONT-FAMILY: Open /* mid */ Sans !important;',
         '}',
+        '.spaced {',
+        '  font-family /* comment */ : Poppins;',
+        '}',
         '.quote {',
         '  font-family: "Open Sans" /* trail */ !important;',
         '}',
@@ -900,6 +911,7 @@ describe('fontaine transform', () => {
       ].join('\n'))
 
       expect(result).toBe([
+        '@charset "utf-8";',
         '@media screen {',
         '  .card:where(.active) {',
         '    color: red;',
@@ -909,6 +921,9 @@ describe('fontaine transform', () => {
         '}',
         '.title {',
         '  FONT-FAMILY: Open /* mid */ Sans, "Open Sans fallback" !important;',
+        '}',
+        '.spaced {',
+        '  font-family /* comment */ : Poppins, "Poppins fallback";',
         '}',
         '.quote {',
         '  font-family: "Open Sans", "Open Sans fallback" /* trail */ !important;',
@@ -921,7 +936,45 @@ describe('fontaine transform', () => {
       const calls = vi.mocked(parse).mock.calls
       expect(calls[0]?.[1]).toEqual(PARSE_OPTIONS)
       const valueParses = calls.filter(([, options]) => options?.context === 'value')
-      expect(valueParses).toHaveLength(4)
+      expect(valueParses).toHaveLength(5)
+
+      for (const filename of ['app.css', 'app.scss']) {
+        expect(await transform('.spaced { font-family /* comment */ : Poppins; }', {}, filename))
+          .toBe('.spaced { font-family /* comment */ : Poppins, "Poppins fallback"; }')
+      }
+    })
+
+    it('should reject adjacent comments after `font-family` without catastrophic backtracking', async () => {
+      vi.mocked(parse).mockClear()
+      const css = `.font-family${'/**/'.repeat(100)} { color: red; }`
+      expect(await transform(css, {}, 'app.css')).toBeUndefined()
+      expect(parse).not.toHaveBeenCalled()
+    })
+
+    it('should ignore declarations inside imported stylesheets while collecting nested @font-face rules', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'fontaine-imported-'))
+      try {
+        await writeFile(join(dir, 'page.css'), '@import "./missing.css";\n@page { font-family: Poppins; }\n')
+        const entry = `@import "./page.css";\n/*${'.'.repeat(100)}*/`
+        expect(await transform(entry, {}, join(dir, 'entry.css'))).toBeUndefined()
+
+        await writeFile(join(dir, 'nested-face.scss'), '.theme { @font-face { font-family: Poppins; src: url("./poppins.woff2"); } }\n')
+        const nestedResult = await transform('@import "./nested-face.scss";', {}, join(dir, 'app.scss'))
+        expect(nestedResult).toContain('font-family: "Poppins fallback";')
+      }
+      finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+
+    it('should ignore rules inside imported stylesheets while collecting nested imports', async () => {
+      const cssFilename = fileURLToPath(new URL('./test.css', import.meta.url))
+      const result = await transform(`
+        @import "./fixtures/with-comments.scss";
+        .bar { font-family: Poppins; }
+      `, {}, cssFilename)
+      expect(result).toContain('font-family: "Poppins fallback"')
+      expect(result).toContain('.bar { font-family: Poppins, "Poppins fallback"; }')
     })
 
     it('should handle malformed, empty, and non-absolute @import rules gracefully', async () => {
