@@ -43,7 +43,8 @@ describe('nested blocks', () => {
   it('leaves custom property values with braces but no nested rules untouched', async () => {
     const css = `.a { --open: "{"; --list: [{}]; font-family: var(--open); }`
     expect(await transform(css)).toBe(css)
-    expect(parse).toHaveBeenCalledTimes(3)
+    // The stylesheet, the two values with braces and the `font-family` value
+    expect(parse).toHaveBeenCalledTimes(4)
   })
 
   it('still processes `font-family` and `font` declarations in nested rules', async () => {

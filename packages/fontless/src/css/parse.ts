@@ -192,10 +192,17 @@ function familyChildren(node: Declaration): CssNode[] {
     : children
 }
 
+const parsedValues = new WeakMap<Declaration, Value>()
+
 function parseValue(node: Declaration): Value {
   if (node.value.type !== 'Raw')
     return node.value
-  return parse(node.value.value, { context: 'value', positions: true, offset: node.value.loc?.start.offset }) as Value
+  let value = parsedValues.get(node)
+  if (!value) {
+    value = parse(node.value.value, { context: 'value', positions: true, offset: node.value.loc?.start.offset }) as Value
+    parsedValues.set(node, value)
+  }
+  return value
 }
 
 export function extractGeneric(node: Declaration): GenericCSSFamily | undefined {
