@@ -1,4 +1,4 @@
-import type { Declaration, Value } from 'css-tree'
+import type { CssNode, Declaration, FunctionNode, Value } from 'css-tree'
 import type { FontFaceData } from 'unifont'
 import { parse } from 'css-tree'
 
@@ -93,6 +93,105 @@ function isFamilyName(name: string) {
   return !genericCSSFamilies.has(name as GenericCSSFamily) && !globalCSSValues.has(name)
 }
 
+/* Keywords that may precede the size in the `font` shorthand */
+const fontShorthandKeywords = new Set([
+  'normal',
+  'italic',
+  'oblique',
+  'bold',
+  'bolder',
+  'lighter',
+  'small-caps',
+  'ultra-condensed',
+  'extra-condensed',
+  'condensed',
+  'semi-condensed',
+  'semi-expanded',
+  'expanded',
+  'extra-expanded',
+  'ultra-expanded',
+])
+
+const angleUnits = new Set(['deg', 'grad', 'rad', 'turn'])
+
+function isAngleDimension(node: CssNode): boolean {
+  return node.type === 'Dimension' && angleUnits.has(node.unit.toLowerCase())
+}
+
+function isAngleValue(node: CssNode): boolean {
+  if (node.type === 'Function') {
+    return node.children.toArray().some(isAngleDimension)
+  }
+  return isAngleDimension(node)
+}
+
+function isFontWeightNumber(value: string): boolean {
+  const weight = Number(value)
+  return weight >= 1 && weight <= 1000
+}
+
+/** Whether a function computes a length or percentage, and so supplies the `font` shorthand size rather than a prefix component. */
+function isNumericFunction(node: FunctionNode): boolean {
+  return node.children.toArray().some(child => child.type === 'Dimension' || child.type === 'Percentage')
+}
+
+/**
+ * Whether a node is a `font` shorthand component other than the size.
+ *
+ * A `var()` only supplies the size when the family list follows it, since every other component precedes the size.
+ */
+function isShorthandPrefix(node: CssNode | undefined): boolean {
+  if (node?.type === 'Function') {
+    return true
+  }
+  if (node?.type === 'Number') {
+    return isFontWeightNumber(node.value)
+  }
+  return node?.type === 'Identifier' && fontShorthandKeywords.has(node.name.toLowerCase())
+}
+
+function fontShorthandFamilyIndex(children: CssNode[]): number {
+  let index = 0
+  let afterOblique = false
+  for (; index < children.length; index++) {
+    const child = children[index]!
+    if (child.type === 'Number' && isFontWeightNumber(child.value)) {
+      afterOblique = false
+      continue
+    }
+    if (afterOblique && isAngleValue(child)) {
+      afterOblique = false
+      continue
+    }
+    if (child.type === 'Function') {
+      if (isNumericFunction(child) || !isShorthandPrefix(children[index + 1])) {
+        break
+      }
+      afterOblique = false
+      continue
+    }
+    if (child.type !== 'Identifier' || !fontShorthandKeywords.has(child.name.toLowerCase())) {
+      break
+    }
+    afterOblique = child.name.toLowerCase() === 'oblique'
+  }
+
+  index++
+  const separator = children[index]
+  if (separator?.type === 'Operator' && separator.value === '/') {
+    index += 2
+  }
+
+  return index
+}
+
+function familyChildren(node: Declaration): CssNode[] {
+  const children = parseValue(node).children.toArray()
+  return node.property.toLowerCase() === 'font'
+    ? children.slice(fontShorthandFamilyIndex(children))
+    : children
+}
+
 function parseValue(node: Declaration): Value {
   if (node.value.type !== 'Raw')
     return node.value
@@ -108,9 +207,9 @@ export function extractGeneric(node: Declaration): GenericCSSFamily | undefined 
 }
 
 export function extractEndOfFirstFamily(node: Declaration): number | undefined {
-  const value = parseValue(node)
+  const children = familyChildren(node)
   let hasFamily = false
-  for (const child of value.children) {
+  for (const child of children) {
     if (child.type === 'String') {
       return child.loc!.end.offset!
     }
@@ -121,7 +220,7 @@ export function extractEndOfFirstFamily(node: Declaration): number | undefined {
       return child.loc!.start.offset!
     }
   }
-  return value.children.last!.loc!.end.offset!
+  return children.at(-1)?.loc?.end.offset
 }
 
 /**
@@ -134,7 +233,7 @@ export function extractFontFamilies(node: Declaration, options: { untilGeneric?:
   // Use buffer strategy to handle unquoted 'minified' font-family names
   let buffer = ''
   let seenFamily = false
-  for (const child of parseValue(node).children) {
+  for (const child of familyChildren(node)) {
     if (child.type === 'Identifier' && genericCSSFamilies.has(child.name as GenericCSSFamily)) {
       if (options.untilGeneric && seenFamily) {
         break

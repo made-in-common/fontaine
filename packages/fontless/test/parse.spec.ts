@@ -81,6 +81,44 @@ body { font-family: "Inter", sans-serif; }`))
       `)
   })
 
+  it('should resolve families after the shorthand prefix, size and line height in `font`', async () => {
+    const resolved: Array<{ family: string, fallbacks: string[] }> = []
+    const result = await transformCSS({
+      dev: true,
+      processCSSVariables: true,
+      fontsToPreload: new Map(),
+      resolveFontFace: (family, options) => {
+        resolved.push({ family, fallbacks: options?.fallbacks ?? [] })
+        return {
+          fonts: [
+            {
+              src: [
+                { url: `/${family.toLowerCase().replace(/\W/g, '-')}.woff2`, format: 'woff2' },
+              ],
+            },
+          ],
+          fallbacks: options?.fallbacks
+            ? ['Times New Roman', ...options.fallbacks]
+            : undefined,
+        }
+      },
+    }, [
+      `h1 { font: italic bold 16px Inter, sans-serif }`,
+      `p { font: italic 700 1rem/1.5 'Poppins', sans-serif }`,
+      `span { font: italic 16px var(--font), Lato, sans-serif }`,
+    ].join('\n'), 'some-id')
+
+    expect(resolved).toEqual([
+      { family: 'Inter', fallbacks: [] },
+      { family: 'Poppins', fallbacks: [] },
+      { family: 'Lato', fallbacks: [] },
+    ])
+    const output = result.toString()
+    expect(output).toContain(`h1 { font: italic bold 16px Inter, "Inter Fallback: Times New Roman", sans-serif }`)
+    expect(output).toContain(`p { font: italic 700 1rem/1.5 'Poppins', "Poppins Fallback: Times New Roman", sans-serif }`)
+    expect(output).toContain(`span { font: italic 16px var(--font), Lato, "Lato Fallback: Times New Roman", sans-serif }`)
+  })
+
   it('should add declarations for `font-family` with CSS variables', async () => {
     expect(await transform(`:root { --custom-css-variable: 'CustomFont' }`))
       .toMatchInlineSnapshot(`
@@ -222,6 +260,53 @@ describe('parsing css', () => {
       })
       expect([...extracted]).toEqual(['Press Start 2P'])
     }
+  })
+
+  it('should extract font families after the size in a `font` shorthand', () => {
+    const ast = parse([
+      `a { font: italic bold 16px Inter, sans-serif }`,
+      `b { font: oblique 10deg small-caps 600 condensed 1rem/1.5 'Open Sans', Arial }`,
+      `c { font: 700 1rem Press Start 2P }`,
+      `d { font: italic 16px 'Inter' }`,
+      `e { font: caption }`,
+      `f { font: oblique calc(10deg) medium Inter, sans-serif }`,
+      `g { font: oblique calc(16px) Inter, sans-serif }`,
+      `h { font: var(--weight) italic 12px Inter, sans-serif }`,
+      `i { font: var(--size) Inter, sans-serif }`,
+      `j { font: var(--weight) 600 12px Inter, sans-serif }`,
+      `k { font: var(--weight) var(--size) Inter, sans-serif }`,
+      `l { font: var(--font) }`,
+      `m { font: calc(16px) Bold, sans-serif }`,
+      `n { font: italic calc(1rem + 2px) Bold, sans-serif }`,
+      `o { font: calc(50%) Bold, sans-serif }`,
+      `p { font: calc(var(--x) + 16px) Bold, sans-serif }`,
+    ].join(' '), { positions: true })
+
+    const extracted: string[][] = []
+    walk(ast, {
+      visit: 'Declaration',
+      enter(node) {
+        extracted.push(extractFontFamilies(node))
+      },
+    })
+    expect(extracted).toEqual([
+      ['Inter'],
+      ['Open Sans', 'Arial'],
+      ['Press Start 2P'],
+      ['Inter'],
+      [],
+      ['Inter'],
+      ['Inter'],
+      ['Inter'],
+      ['Inter'],
+      ['Inter'],
+      ['Inter'],
+      [],
+      ['Bold'],
+      ['Bold'],
+      ['Bold'],
+      ['Bold'],
+    ])
   })
 
   it('should not extract `var()` references from custom properties as font families', () => {
