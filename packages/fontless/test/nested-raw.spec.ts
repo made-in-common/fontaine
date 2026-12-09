@@ -47,9 +47,25 @@ describe('nested blocks', () => {
     expect(parse).toHaveBeenCalledTimes(4)
   })
 
-  it('still processes `font-family` and `font` declarations in nested rules', async () => {
-    const result = await transform(`.a { --x: initial; div { font-family: Poppins; } } .c { p { font: 12px Lato; } }`)
+  it('does not re-parse rule or at-rule preludes containing braces', async () => {
+    const css = `.\\{a\\}[data-x="{"] { color: red; } @supports (content: "{") { .b { color: blue; } }`
+    expect(await transform(css)).toBe(css)
+    expect(parse).toHaveBeenCalledTimes(1)
+  })
+
+  it('reuses a parsed font value across family, generic and offset extraction', async () => {
+    const css = `.a { font-family: Poppins, sans-serif; }`
+    const result = await transform(css)
     expect(result).toContain(`src: url("/poppins.woff2")`)
+    const valueParses = vi.mocked(parse).mock.calls.filter(([, options]) => options?.context === 'value')
+    expect(valueParses).toHaveLength(1)
+    expect(valueParses[0]![0]).toBe('Poppins, sans-serif')
+  })
+
+  it('still processes `font-family` and `font` declarations in nested rules', async () => {
+    const result = await transform(`.a { --x: initial; div { font-family: Poppins; } a:hover { font-family: Inter; } } .c { p { font: 12px Lato; } }`)
+    expect(result).toContain(`src: url("/poppins.woff2")`)
+    expect(result).toContain(`src: url("/inter.woff2")`)
     expect(result).toContain(`src: url("/lato.woff2")`)
   })
 
