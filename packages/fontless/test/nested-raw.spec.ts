@@ -56,11 +56,18 @@ describe('nested blocks', () => {
   it('does not bail out early on whitespace or comments before colons, `font:` shorthand, or matching custom properties', async () => {
     expect(await transform(`.a { font-family : Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
     expect(await transform(`.a { font-family/* comment */: Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
+    expect(await transform(`.a { font/***/: 1rem Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
     expect(await transform(`.a { font : 1rem Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
-    expect(await transform(`.a { font/* comment */: 1rem Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
+    expect(await transform(`.a { font/* a * b */: 1rem Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
     expect(await transform(`:root { --heading-font-family: Poppins; }`, 'font-prefixed-only')).toContain(`src: url("/poppins.woff2")`)
     expect(await transform(`:root { --theme-sans: Poppins; }`, 'theme')).toContain(`src: url("/poppins.woff2")`)
     expect(await transform(`:root { --any: Poppins; }`, true)).toContain(`src: url("/poppins.woff2")`)
+  })
+
+  it('does not backtrack exponentially on adjacent comments without a colon', async () => {
+    const css = `.font${'/**/'.repeat(40)} { color: red; }`
+    expect(await transform(css)).toBe(css)
+    expect(parse).not.toHaveBeenCalled()
   })
 
   it('does not re-parse custom property values', async () => {
