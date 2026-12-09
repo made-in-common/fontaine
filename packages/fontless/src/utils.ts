@@ -104,7 +104,7 @@ function resolveMeasuredFaces(fonts: NormalizedFontFaceData[]): NormalizedFontFa
   })
 }
 
-export const FONT_PROPERTY_RE: RegExp = /(?:^|[^\w-])font(?:-family)?\s*(?:\/\*[^*]*(?:\*+[^/*][^*]*)*\*+\/\s*)*:/i
+export const FONT_PROPERTY_RE: RegExp = /(?:^|[^\w-])font(?:-family)?\s*(?::|\/\*)/i
 
 function isFontFamilyProperty(property: string): boolean {
   return property === 'font-family' || (property.length === 11 && property.toLowerCase() === 'font-family')

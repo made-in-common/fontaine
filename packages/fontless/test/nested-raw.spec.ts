@@ -64,10 +64,12 @@ describe('nested blocks', () => {
     expect(await transform(`:root { --any: Poppins; }`, true)).toContain(`src: url("/poppins.woff2")`)
   })
 
-  it('does not backtrack exponentially on adjacent comments without a colon', async () => {
-    const css = `.font${'/**/'.repeat(40)} { color: red; }`
-    expect(await transform(css)).toBe(css)
-    expect(parse).not.toHaveBeenCalled()
+  it('does not backtrack on adjacent or repeated comments after `font`', async () => {
+    const adjacent = `.font${'/**/'.repeat(40)} { color: red; }`
+    expect(await transform(adjacent)).toBe(adjacent)
+
+    const repeated = `.a{color:red}/*${'font/*'.repeat(4000)}*/`
+    expect(await transform(repeated)).toBe(repeated)
   })
 
   it('does not re-parse custom property values', async () => {
