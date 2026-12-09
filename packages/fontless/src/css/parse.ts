@@ -1,4 +1,4 @@
-import type { CssNode, Declaration, FunctionNode, Value } from 'css-tree'
+import type { CssNode, Declaration, FunctionNode, Raw, Value } from 'css-tree'
 import type { FontFaceData } from 'unifont'
 import { parse } from 'css-tree'
 
@@ -192,10 +192,17 @@ function familyChildren(node: Declaration): CssNode[] {
     : children
 }
 
+const parsedValues = new WeakMap<Raw, Value>()
+
 function parseValue(node: Declaration): Value {
   if (node.value.type !== 'Raw')
     return node.value
-  return parse(node.value.value, { context: 'value', positions: true, offset: node.value.loc?.start.offset }) as Value
+  let value = parsedValues.get(node.value)
+  if (!value) {
+    value = parse(node.value.value, { context: 'value', positions: true, offset: node.value.loc?.start.offset }) as Value
+    parsedValues.set(node.value, value)
+  }
+  return value
 }
 
 export function extractGeneric(node: Declaration): GenericCSSFamily | undefined {

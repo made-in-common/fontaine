@@ -162,9 +162,18 @@ export async function renderDeclaration(declaration: string, id: string, options
   }
 }
 
+// Only at-rule names and declarations are read, so selectors, at-rule preludes and values
+// are left unparsed. Font declaration values are parsed on demand by `./css/parse`.
+const PARSE_OPTIONS = {
+  positions: true,
+  parseRulePrelude: false,
+  parseAtrulePrelude: false,
+  parseValue: false,
+}
+
 export async function transformCSS(options: FontFamilyInjectionPluginOptions, code: string, id: string, opts: { relative?: boolean } = {}): Promise<MagicString> {
   const s = new MagicString(code)
-  const ast = parse(code, { positions: true })
+  const ast = parse(code, PARSE_OPTIONS)
 
   const injectedDeclarations = new Set<string>()
   const safeInsertionIndex = findSafeInsertionIndex(ast)
@@ -319,10 +328,9 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
     walk(node, {
       visit: 'Raw',
       enter(node) {
-        // Most `Raw` nodes are custom property values, which cannot hold a nested rule
-        if (!node.value.includes('{'))
+        if (node === this.rule?.prelude || node === this.atrule?.prelude || !node.value.includes('{'))
           return
-        const nestedRaw = parse(node.value, { positions: true }) as StyleSheet
+        const nestedRaw = parse(node.value, PARSE_OPTIONS) as StyleSheet
         const isNestedCss = nestedRaw.children.some(child => child.type === 'Rule')
         if (!isNestedCss)
           return
