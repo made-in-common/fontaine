@@ -114,14 +114,15 @@ const fontShorthandKeywords = new Set([
 
 const angleUnits = new Set(['deg', 'grad', 'rad', 'turn'])
 
+function isAngleDimension(node: CssNode): boolean {
+  return node.type === 'Dimension' && angleUnits.has(node.unit.toLowerCase())
+}
+
 function isAngleValue(node: CssNode): boolean {
-  if (node.type === 'Dimension') {
-    return angleUnits.has(node.unit.toLowerCase())
-  }
   if (node.type === 'Function') {
-    return node.children.toArray().some(child => child.type === 'Dimension' && angleUnits.has(child.unit.toLowerCase()))
+    return node.children.toArray().some(isAngleDimension)
   }
-  return false
+  return isAngleDimension(node)
 }
 
 function isFontWeightNumber(value: string): boolean {
