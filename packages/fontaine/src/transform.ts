@@ -89,7 +89,7 @@ interface CssImport {
   end: number
 }
 
-const RELEVANT_CSS_RE = /@font-face|@import|(?:^|[^\w-])font-family\s*(?:\/\*[^*]*(?:\*+[^/*][^*]*)*\*+\/\s*)*:/i
+const RELEVANT_CSS_RE = /@font-face|@import|(?:^|[^\w-])font-family(?:[^\w-]|$)/i
 const IMPORTED_CSS_RE = /@font-face|@import/i
 
 const SCSS_RE = createRegExp(

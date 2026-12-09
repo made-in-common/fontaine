@@ -877,7 +877,7 @@ describe('fontaine transform', () => {
       for (const css of [
         `.card { display: grid; color: red; background: linear-gradient(red, blue); }`,
         `:root { --font-family: Poppins; --my-font-family: Inter; }`,
-        `/* font-family */ .font-family-mono { color: red; }`,
+        `.font-family-mono, .my-font-family { color: red; }`,
       ]) {
         expect(await transform(css, {}, 'app.css')).toBeUndefined()
         expect(await transform(css, {}, 'app.scss')).toBeUndefined()
@@ -942,13 +942,14 @@ describe('fontaine transform', () => {
         expect(await transform('.spaced { font-family /* comment */ : Poppins; }', {}, filename))
           .toBe('.spaced { font-family /* comment */ : Poppins, "Poppins fallback"; }')
       }
+
+      expect(await transform('.scss-comment { font-family // note\n : Poppins; }', {}, 'app.scss'))
+        .toBe('.scss-comment { font-family // note\n : Poppins, "Poppins fallback"; }')
     })
 
-    it('should reject adjacent comments after `font-family` without catastrophic backtracking', async () => {
-      vi.mocked(parse).mockClear()
-      const css = `.font-family${'/**/'.repeat(100)} { color: red; }`
-      expect(await transform(css, {}, 'app.css')).toBeUndefined()
-      expect(parse).not.toHaveBeenCalled()
+    it('should handle comment-heavy inputs after `font-family` in linear time', async () => {
+      expect(await transform(`.font-family${'/**/'.repeat(100)} { color: red; }`, {}, 'app.css')).toBeUndefined()
+      expect(await transform(`/* ${'font-family/*'.repeat(2000)} end */ .x { color: red; }`, {}, 'app.css')).toBeUndefined()
     })
 
     it('should ignore declarations inside imported stylesheets while collecting nested @font-face rules', async () => {
