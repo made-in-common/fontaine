@@ -11,11 +11,16 @@ vi.mock('css-tree', async (importOriginal) => {
   }
 })
 
-async function transform(css: string, processCSSVariables?: boolean | 'font-prefixed-only') {
+async function transform(
+  css: string,
+  processCSSVariables?: boolean | 'font-prefixed-only' | (string & {}),
+  extra: { exposeUsage?: (id: string, usages: unknown[]) => void } = {},
+) {
   const result = await transformCSS({
     dev: true,
     processCSSVariables,
     fontsToPreload: new Map(),
+    exposeUsage: extra.exposeUsage,
     resolveFontFace: family => ({
       fonts: [
         {
@@ -34,10 +39,34 @@ describe('nested blocks', () => {
     vi.mocked(parse).mockClear()
   })
 
+  it('skips parsing stylesheets with no matching font declarations and still exposes empty usage', async () => {
+    const exposeUsage = vi.fn()
+    const css = `:root { --color-red: #f00; } .a { font-size: 16px; font-weight: 700; color: var(--color-red); }`
+
+    expect(await transform(css, false, { exposeUsage })).toBe(css)
+    expect(await transform(css, 'font-prefixed-only', { exposeUsage })).toBe(css)
+    expect(await transform(css, 'theme', { exposeUsage })).toBe(css)
+    expect(parse).not.toHaveBeenCalled()
+    expect(exposeUsage).toHaveBeenCalledTimes(3)
+    expect(exposeUsage).toHaveBeenNthCalledWith(1, 'some-id', [])
+    expect(exposeUsage).toHaveBeenNthCalledWith(2, 'some-id', [])
+    expect(exposeUsage).toHaveBeenNthCalledWith(3, 'some-id', [])
+  })
+
+  it('does not bail out early on whitespace or comments before colons, `font:` shorthand, or matching custom properties', async () => {
+    expect(await transform(`.a { font-family : Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
+    expect(await transform(`.a { font-family/* comment */: Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
+    expect(await transform(`.a { font : 1rem Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
+    expect(await transform(`.a { font/* comment */: 1rem Poppins; }`)).toContain(`src: url("/poppins.woff2")`)
+    expect(await transform(`:root { --heading-font-family: Poppins; }`, 'font-prefixed-only')).toContain(`src: url("/poppins.woff2")`)
+    expect(await transform(`:root { --theme-sans: Poppins; }`, 'theme')).toContain(`src: url("/poppins.woff2")`)
+    expect(await transform(`:root { --any: Poppins; }`, true)).toContain(`src: url("/poppins.woff2")`)
+  })
+
   it('does not re-parse custom property values', async () => {
-    const css = `:root { --a: initial; --b: 1px solid; --c: var(--a); } .d { --e: 0 0 #0000; color: var(--b); }`
+    const css = `:root { --a: initial; --b: 1px solid; --c: var(--a); } .d { --e: 0 0 #0000; color: var(--b); font-family: sans-serif; }`
     expect(await transform(css)).toBe(css)
-    expect(parse).toHaveBeenCalledTimes(1)
+    expect(parse).toHaveBeenCalledTimes(2)
   })
 
   it('leaves custom property values with braces but no nested rules untouched', async () => {
@@ -48,9 +77,9 @@ describe('nested blocks', () => {
   })
 
   it('does not re-parse rule or at-rule preludes containing braces', async () => {
-    const css = `.\\{a\\}[data-x="{"] { color: red; } @supports (content: "{") { .b { color: blue; } }`
+    const css = `.\\{a\\}[data-x="{"] { font-family: sans-serif; } @supports (content: "{") { .b { color: blue; } }`
     expect(await transform(css)).toBe(css)
-    expect(parse).toHaveBeenCalledTimes(1)
+    expect(parse).toHaveBeenCalledTimes(2)
   })
 
   it('reuses a parsed font value across family, generic and offset extraction', async () => {

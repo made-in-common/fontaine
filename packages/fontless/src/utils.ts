@@ -1,4 +1,4 @@
-import type { CssNode, StyleSheet } from 'css-tree'
+import type { CssNode, Declaration, List, Raw, StyleSheet } from 'css-tree'
 import type { transform as lightningCSSTransform, TransformOptions as LightningCSSTransformOptions } from 'lightningcss'
 import type { FontFaceData, RemoteFontSource } from 'unifont'
 import type { GenericCSSFamily } from './css/parse'
@@ -6,7 +6,7 @@ import type { FontFallbackOptions } from './css/render'
 import type { Awaitable, FallbackInstance, NormalizedFontFaceData } from './types'
 import { Buffer } from 'node:buffer'
 import { dirname } from 'node:path/posix'
-import { parse, walk } from 'css-tree'
+import { parse } from 'css-tree'
 
 import MagicString from 'magic-string'
 import { extractEndOfFirstFamily, extractFontFamilies, extractGeneric } from './css/parse'
@@ -64,41 +64,65 @@ export interface FontFamilyUsage {
 }
 
 /**
- * The face to measure the variable font instances of `font` from. Faces that declare the same
- * axis ranges are files of one variable font, of which an upright one covering Basic Latin
- * holds the most representative glyphs.
+ * For each face in `fonts`, pick the face to measure variable font instances from.
+ * Faces that declare the same axis ranges are files of one variable font, of which an upright
+ * one covering Basic Latin holds the most representative glyphs.
  */
-function findMeasuredFace(font: NormalizedFontFaceData, fonts: NormalizedFontFaceData[]): NormalizedFontFaceData {
-  // A manually configured `unicode-range` may be a single comma-separated string.
-  const coversLatin = (face: NormalizedFontFaceData) => coversBasicLatin({
-    ...face,
-    unicodeRange: face.unicodeRange?.flatMap(range => range.split(',')),
+function resolveMeasuredFaces(fonts: NormalizedFontFaceData[]): NormalizedFontFaceData[] {
+  const ranks: number[] = []
+  const keys: string[] = []
+  const bestByAxes = new Map<string, { face: NormalizedFontFaceData, rank: number }>()
+
+  for (let i = 0; i < fonts.length; i++) {
+    const face = fonts[i]!
+    // A manually configured `unicode-range` may be a single comma-separated string.
+    const rank = (coversBasicLatin({
+      ...face,
+      unicodeRange: face.unicodeRange?.flatMap(range => range.split(',')),
+    })
+      ? 0
+      : 2) + (!face.style || face.style === 'normal'
+      ? 0
+      : 1)
+    const stretch = face.stretch === undefined
+      ? '\0'
+      : face.stretch
+    const key = `${String(face.weight)}\0${stretch}`
+    ranks[i] = rank
+    keys[i] = key
+    const current = bestByAxes.get(key)
+    if (!current || rank < current.rank) {
+      bestByAxes.set(key, { face, rank })
+    }
+  }
+
+  return fonts.map((face, i) => {
+    const best = bestByAxes.get(keys[i]!)!
+    return best.rank < ranks[i]!
+      ? best.face
+      : face
   })
-  const rank = (face: NormalizedFontFaceData) => (coversLatin(face)
-    ? 0
-    : 2) + (!face.style || face.style === 'normal'
-    ? 0
-    : 1)
-  return fonts
-    .filter(face => String(face.weight) === String(font.weight) && face.stretch === font.stretch)
-    .reduce((best, face) => rank(face) < rank(best)
-      ? face
-      : best, font)
 }
 
-function findSafeInsertionIndex(ast: CssNode): number {
-  let safeIndex = 0
+export const FONT_PROPERTY_RE: RegExp = /(?:^|[^\w-])font(?:-family)?\s*(?:\/\*[\s\S]*?\*\/\s*)*:/
 
-  walk(ast, {
-    visit: 'Atrule',
-    enter(node) {
-      if (node.name === 'charset' || node.name === 'import' || node.name === 'namespace' || (node.name === 'layer' && node.prelude)) {
-        safeIndex = Math.max(safeIndex, node.loc!.end.offset)
-      }
-    },
-  })
-
-  return safeIndex
+function mayContainFontDeclaration(
+  code: string,
+  processCSSVariables: FontFamilyInjectionPluginOptions['processCSSVariables'],
+): boolean {
+  if (FONT_PROPERTY_RE.test(code)) {
+    return true
+  }
+  if (!processCSSVariables) {
+    return false
+  }
+  if (processCSSVariables === 'font-prefixed-only') {
+    return code.includes('--font') || code.includes('-font-family')
+  }
+  if (processCSSVariables === true) {
+    return code.includes('--')
+  }
+  return code.includes(`--${processCSSVariables}-`)
 }
 
 function shouldSkipDeclaration(
@@ -173,21 +197,119 @@ const PARSE_OPTIONS = {
 
 export async function transformCSS(options: FontFamilyInjectionPluginOptions, code: string, id: string, opts: { relative?: boolean } = {}): Promise<MagicString> {
   const s = new MagicString(code)
-  const ast = parse(code, PARSE_OPTIONS)
+  if (!mayContainFontDeclaration(code, options.processCSSVariables)) {
+    options.exposeUsage?.(id, [])
+    return s
+  }
+
+  const ast = parse(code, PARSE_OPTIONS) as StyleSheet
 
   const injectedDeclarations = new Set<string>()
-  const safeInsertionIndex = findSafeInsertionIndex(ast)
+  let safeInsertionIndex = 0
 
-  const promises = [] as Promise<unknown>[]
   const usages: FontFamilyUsage[] = []
-
-  // Collect existing `@font-face` declarations (to skip adding them)
   const existingFontFamilies = new Set<string>()
+  const candidates: Array<{ node: Declaration, parentOffset: number }> = []
+
+  function visitRaw(raw: Raw, parentOffset: number) {
+    if (!raw.value.includes('{')) {
+      return
+    }
+    const nestedRaw = parse(raw.value, PARSE_OPTIONS) as StyleSheet
+    if (!nestedRaw.children.some(child => child.type === 'Rule')) {
+      return
+    }
+    visitChildren(nestedRaw.children, parentOffset + raw.loc!.start.offset, false)
+  }
+
+  function visitChildren(
+    children: List<CssNode>,
+    parentOffset: number,
+    isTopLevel: boolean,
+    atRuleName?: string,
+  ) {
+    for (const child of children) {
+      switch (child.type) {
+        case 'Atrule': {
+          if (
+            isTopLevel
+            && (child.name === 'charset' || child.name === 'import' || child.name === 'namespace' || (child.name === 'layer' && child.prelude))
+          ) {
+            safeInsertionIndex = Math.max(safeInsertionIndex, child.loc!.end.offset)
+          }
+          if (child.block) {
+            visitChildren(child.block.children, parentOffset, isTopLevel, child.name)
+          }
+          break
+        }
+        case 'Rule': {
+          if (child.block) {
+            visitChildren(child.block.children, parentOffset, isTopLevel, atRuleName)
+          }
+          break
+        }
+        case 'Declaration': {
+          if (atRuleName === 'font-face' && child.property === 'font-family') {
+            for (const family of extractFontFamilies(child)) {
+              existingFontFamilies.add(family)
+            }
+          }
+          else if (!shouldSkipDeclaration(child.property, options.processCSSVariables, atRuleName)) {
+            candidates.push({ node: child, parentOffset })
+          }
+          // Process nested CSS until `css-tree` supports it: https://github.com/csstree/csstree/issues/268#issuecomment-2417963908
+          if (child.value.type === 'Raw') {
+            visitRaw(child.value, parentOffset)
+          }
+          break
+        }
+        case 'Raw': {
+          visitRaw(child, parentOffset)
+          break
+        }
+      }
+    }
+  }
+
+  visitChildren(ast.children, 0, true)
+
+  const groupedUsages = new Map<string, {
+    fontFamily: string
+    generic?: GenericCSSFamily
+    fallbacks: string[]
+    indices: number[]
+  }>()
+
+  for (const { node, parentOffset } of candidates) {
+    // Only the first font-family gets an @font-face. A family declared after the generic family
+    // only covers the characters it lacks, so it cannot be promoted ahead of it.
+    const [fontFamily, ...fallbacks] = extractFontFamilies(node, { untilGeneric: true })
+    if (!fontFamily || fallbacks.some(f => f.startsWith(`${fontFamily} Fallback: `))) {
+      continue
+    }
+    if (!existingFontFamilies.has(fontFamily) || options.globalFamilies?.has(fontFamily)) {
+      const generic = extractGeneric(node)
+      const index = extractEndOfFirstFamily(node)! + parentOffset
+      const key = JSON.stringify([fontFamily, generic ?? null, fallbacks])
+      const existing = groupedUsages.get(key)
+      if (existing) {
+        existing.indices.push(index)
+      }
+      else {
+        groupedUsages.set(key, {
+          fontFamily,
+          generic,
+          fallbacks,
+          indices: [index],
+        })
+      }
+    }
+  }
 
   async function addFontFaceDeclaration(fontFamily: string, fallbackOptions: {
     generic?: GenericCSSFamily
     fallbacks: string[]
-    index: number
+    indices: number[]
   }) {
     const result = await options.resolveFontFace(fontFamily, {
       generic: fallbackOptions.generic,
@@ -205,6 +327,7 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
     }
 
     const fallbackMap = result.fallbacks?.map(f => ({ font: f, name: `${fontFamily} Fallback: ${f}` })) || []
+    const missingFallbacks = fallbackMap.filter(fallback => !existingFontFamilies.has(fallback.name))
     let insertFontFamilies = false
     const fallbacksOnly = result.fallbacksOnly || options.globalFamilies?.has(fontFamily)
 
@@ -228,16 +351,19 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
 
     const pendingDeclarations: string[] = []
     const unicodeRange = mergeUnicodeRanges(result.fonts)
+    const measuredFaces = fallbackMap.length
+      ? resolveMeasuredFaces(result.fonts)
+      : undefined
 
-    for (const font of result.fonts) {
+    for (let i = 0; i < result.fonts.length; i++) {
+      const font = result.fonts[i]!
       const fallbackFaceOptions = {
         readMetrics: options.readMetrics,
         readVariationWidths: options.readVariationWidths,
         instances: result.fallbackInstances,
-        measure: findMeasuredFace(font, result.fonts),
+        measure: measuredFaces?.[i],
       }
       const fallbackDeclarations = await generateFontFallbacks(fontFamily, { ...font, unicodeRange }, fallbackMap, fallbackFaceOptions)
-      const missingFallbacks = fallbackMap.filter(fallback => !existingFontFamilies.has(fallback.name))
       const missingFallbackDeclarations = missingFallbacks.length === fallbackMap.length
         ? fallbackDeclarations
         : await generateFontFallbacks(fontFamily, { ...font, unicodeRange }, missingFallbacks, fallbackFaceOptions)
@@ -274,75 +400,25 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
 
     const prefaces = await Promise.all(pendingDeclarations.map(declaration => renderDeclaration(declaration, id, options)))
 
-    if (prefaces.length && safeInsertionIndex > 0) {
-      // Add a newline before font-face declarations when inserting after at-rules
-      s.appendLeft(safeInsertionIndex, `\n${prefaces.join('')}`)
-    }
-    else {
-      s.prepend(prefaces.join(''))
+    if (prefaces.length) {
+      if (safeInsertionIndex > 0) {
+        // Add a newline before font-face declarations when inserting after at-rules
+        s.appendLeft(safeInsertionIndex, `\n${prefaces.join('')}`)
+      }
+      else {
+        s.prepend(prefaces.join(''))
+      }
     }
 
-    if (fallbackOptions && insertFontFamilies) {
+    if (insertFontFamilies) {
       const insertedFamilies = fallbackMap.map(f => `"${f.name}"`).join(', ')
-      s.prependLeft(fallbackOptions.index, `, ${insertedFamilies}`)
+      for (const index of fallbackOptions.indices) {
+        s.prependLeft(index, `, ${insertedFamilies}`)
+      }
     }
   }
 
-  // For nested CSS we need to keep track how long the parent selector is
-  function processNode(node: CssNode, parentOffset = 0) {
-    walk(node, {
-      visit: 'Declaration',
-      enter(node) {
-        if (this.atrule?.name === 'font-face' && node.property === 'font-family') {
-          for (const family of extractFontFamilies(node)) {
-            existingFontFamilies.add(family)
-          }
-        }
-      },
-    })
-
-    walk(node, {
-      visit: 'Declaration',
-      enter(node) {
-        if (shouldSkipDeclaration(node.property, options.processCSSVariables, this.atrule?.name)) {
-          return
-        }
-
-        // Only the first font-family gets an @font-face. A family declared after the generic family
-        // only covers the characters it lacks, so it cannot be promoted ahead of it.
-        const [fontFamily, ...fallbacks] = extractFontFamilies(node, { untilGeneric: true })
-        if (!fontFamily || fallbacks.some(f => f.startsWith(`${fontFamily} Fallback: `))) {
-          return
-        }
-        if (!existingFontFamilies.has(fontFamily) || options.globalFamilies?.has(fontFamily)) {
-          promises.push(addFontFaceDeclaration(fontFamily, {
-            fallbacks,
-            generic: extractGeneric(node),
-            index: extractEndOfFirstFamily(node)! + parentOffset,
-          }))
-        }
-      },
-    })
-
-    // Process nested CSS until `css-tree` supports it: https://github.com/csstree/csstree/issues/268#issuecomment-2417963908
-    walk(node, {
-      visit: 'Raw',
-      enter(node) {
-        if (node === this.rule?.prelude || node === this.atrule?.prelude || !node.value.includes('{'))
-          return
-        const nestedRaw = parse(node.value, PARSE_OPTIONS) as StyleSheet
-        const isNestedCss = nestedRaw.children.some(child => child.type === 'Rule')
-        if (!isNestedCss)
-          return
-        parentOffset += node.loc!.start.offset
-        processNode(nestedRaw, parentOffset)
-      },
-    })
-  }
-
-  processNode(ast)
-
-  await Promise.all(promises)
+  await Promise.all(Array.from(groupedUsages.values(), usage => addFontFaceDeclaration(usage.fontFamily, usage)))
   options.exposeUsage?.(id, usages)
 
   return s

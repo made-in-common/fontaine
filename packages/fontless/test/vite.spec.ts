@@ -434,6 +434,15 @@ describe('fontless vite plugin', () => {
     }
   })
 
+  it('should not skip stylesheets using the `font` shorthand when CSS variables and devtools are disabled', async () => {
+    const root = await createFixture({ 'index.html': html, 'style.css': `body { font: 1rem 'Poppins'; }` })
+    for (const devtools of [true, false]) {
+      const { css } = await buildApp(root, { processCSSVariables: false, devtools })
+      expect(css).toContain('@font-face')
+      expect(css).toContain('Poppins')
+    }
+  })
+
   it('should preload fonts that were not rewritten into emitted assets', async () => {
     const root = await createFixture({ 'index.html': html, 'style.css': styles })
     const entry: Plugin = {

@@ -98,6 +98,94 @@ describe('transformCSS', () => {
     })).toBe(code)
   })
 
+  it('should respect `@font-face` declarations appearing after usage sites and in nested blocks', async () => {
+    const afterUsage = `:root { font-family: 'Inter' }\n@font-face { font-family: 'Inter'; src: local("Inter") }`
+    expect(await transform(afterUsage)).toBe(afterUsage)
+
+    const nestedFontFace = `.a { font-family: 'Inter' }\n.b { div { font-family: 'Inter' } @font-face { font-family: 'Inter'; src: local("Inter") } }`
+    expect(await transform(nestedFontFace)).toBe(nestedFontFace)
+  })
+
+  it('should compute fallback insertion offsets independently across sibling nested blocks', async () => {
+    const css = `.a { div { font-family: 'Poppins', sans-serif; } }\n.b { p { font-family: 'Inter', sans-serif; } }`
+    const result = await transform(css, {
+      resolveFontFace: family => ({
+        fonts: [
+          {
+            src: [
+              { url: `/${family.toLowerCase()}.woff2`, format: 'woff2' },
+            ],
+          },
+        ],
+        fallbacks: ['Arial'],
+      }),
+    })
+
+    expect(result).toContain(`.a { div { font-family: 'Poppins', "Poppins Fallback: Arial", sans-serif; } }`)
+    expect(result).toContain(`.b { p { font-family: 'Inter', "Inter Fallback: Arial", sans-serif; } }`)
+  })
+
+  it('should deduplicate repeated family resolutions while rewriting every usage site', async () => {
+    const resolveFontFace = vi.fn((family: string, opts?: { fallbacks: string[], generic?: string }) => ({
+      fonts: [
+        {
+          src: [
+            { url: `/${family.toLowerCase()}.woff2`, format: 'woff2' },
+          ],
+        },
+      ],
+      fallbacks: opts?.generic === 'serif'
+        ? ['Times New Roman']
+        : opts?.fallbacks.includes('Verdana')
+          ? ['Verdana']
+          : ['Arial'],
+    }))
+    const fontsToPreload = new Map<string, Set<string>>()
+    let exposed: FontFamilyUsage[] = []
+    const css = [
+      `h1 { font-family: 'Poppins', Arial, sans-serif; }`,
+      `h2 { font-family: 'Poppins', Arial, sans-serif; }`,
+      `h3 { font-family: 'Poppins', Verdana, sans-serif; }`,
+      `blockquote { font-family: 'Poppins', Arial, serif; }`,
+    ].join('\n')
+
+    const result = await transform(css, {
+      resolveFontFace,
+      fontsToPreload,
+      selectFontsToPreload: (_family, fonts) => fonts,
+      exposeUsage: (_id, usages) => void (exposed = usages),
+    })
+
+    expect(resolveFontFace).toHaveBeenCalledTimes(3)
+    expect(result.match(/font-family: 'Poppins';/g)).toHaveLength(1)
+    expect(result).toContain(`h1 { font-family: 'Poppins', "Poppins Fallback: Arial", Arial, sans-serif; }`)
+    expect(result).toContain(`h2 { font-family: 'Poppins', "Poppins Fallback: Arial", Arial, sans-serif; }`)
+    expect(result).toContain(`h3 { font-family: 'Poppins', "Poppins Fallback: Verdana", Verdana, sans-serif; }`)
+    expect(result).toContain(`blockquote { font-family: 'Poppins', "Poppins Fallback: Times New Roman", Arial, serif; }`)
+    expect(fontsToPreload.get('/css/style.css')).toEqual(new Set(['/poppins.woff2']))
+    expect(exposed).toHaveLength(3)
+    expect(exposed).toEqual(expect.arrayContaining([
+      {
+        fontFamily: 'Poppins',
+        resolved: true,
+        fallbacks: ['Arial'],
+        preloads: ['/poppins.woff2'],
+      },
+      {
+        fontFamily: 'Poppins',
+        resolved: true,
+        fallbacks: ['Verdana'],
+        preloads: ['/poppins.woff2'],
+      },
+      {
+        fontFamily: 'Poppins',
+        resolved: true,
+        fallbacks: ['Times New Roman'],
+        preloads: ['/poppins.woff2'],
+      },
+    ]))
+  })
+
   it('should emit only fallbacks for a global family, even when its `@font-face` is in scope', async () => {
     const fontsToPreload = new Map<string, Set<string>>()
     const result = await transform([
@@ -576,6 +664,34 @@ describe('variable font fallbacks', () => {
 
     expect(new Set(readVariationWidths.mock.calls.map(([source]) => source))).toEqual(new Set(Object.keys(widths)))
     expect(fallbackFaces(result)).toHaveLength(4)
+  })
+
+  it('should measure each tied face from itself when no face has a better rank', async () => {
+    const cyrillic = {
+      ...variable,
+      src: [
+        { url: '/archivo-cyrillic.woff2', format: 'woff2' },
+      ],
+      unicodeRange: ['U+0400-04FF'],
+    }
+    const readVariationWidths = vi.fn(async (source: string) => [
+      1,
+      source === '/archivo-latin-ext.woff2'
+        ? 1.2
+        : 1.8,
+    ])
+    await transform(code, {
+      readVariationWidths,
+      resolveFontFace: () => ({
+        fonts: [latinExt, cyrillic],
+        fallbacks: ['Arial'],
+        fallbackInstances: [
+          { weight: 800 },
+        ],
+      }),
+    })
+
+    expect(new Set(readVariationWidths.mock.calls.map(([source]) => source))).toEqual(new Set(['/archivo-latin-ext.woff2', '/archivo-cyrillic.woff2']))
   })
 })
 
