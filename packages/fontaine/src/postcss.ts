@@ -1,8 +1,7 @@
 import type { AtRule, Declaration, Node, Plugin, Result } from 'postcss'
-import type { FontFaceMetrics } from './css'
+import type { FontFaceMetrics, FontProperties } from './css'
 import type { FontCategory } from './fallbacks'
-import { parse } from 'css-tree'
-import { cssWideKeywords, generateFallbackName, generateFontFace, genericCSSFamilies, parseFontFace, withoutQueryOrFragment, withoutQuotes } from './css'
+import { cssWideKeywords, extractFontFamily, extractSrcUrls, fontProperties, generateFallbackName, generateFontFace, genericCSSFamilies, parseCssValue, withoutQueryOrFragment } from './css'
 import { resolveCategoryFallbacks } from './fallbacks'
 import { getMetricsForFamily, readMetricsForSource } from './metrics'
 
@@ -67,6 +66,34 @@ function isFontFaceRule(node: Node | undefined): node is AtRule {
   return node?.type === 'atrule' && (node as AtRule).name.toLowerCase() === 'font-face'
 }
 
+function extractPostcssFontFace(rule: AtRule): { family?: string, sources: string[], properties: FontProperties } {
+  let family: string | undefined
+  const sources: string[] = []
+  const properties: FontProperties = {}
+
+  rule.walkDecls((decl) => {
+    const prop = decl.prop.toLowerCase()
+    if (prop === 'font-family') {
+      const value = parseCssValue(decl.value)
+      const result = value && extractFontFamily(value, name => genericCSSFamilies.has(name.toLowerCase()))
+      if (result)
+        family = result.family
+    }
+    else if (prop === 'src') {
+      const value = parseCssValue(decl.value)
+      if (value)
+        sources.push(...extractSrcUrls(value))
+    }
+    else if (fontProperties.has(prop)) {
+      const value = decl.value.trim().replace(/\s+/g, ' ')
+      if (value)
+        properties[prop as keyof FontProperties] = value
+    }
+  })
+
+  return { family, sources, properties }
+}
+
 /**
  * A PostCSS plugin that generates metric-adjusted fallback `@font-face` rules and appends
  * them to `font-family` declarations.
@@ -90,10 +117,14 @@ function fontaine(options: FontainePostcssOptions): Plugin {
       root.walkAtRules(/^font-face$/i, rule => void fontFaces.push(rule))
 
       for (const rule of fontFaces) {
-        // `parseFontFace` yields an entry per `src` URL, but a rule declares a single
-        // family, so fallbacks are generated from the first source we can read.
-        for (const { family, source: url, properties } of parseFontFace(rule.toString())) {
-          const source = url && withoutQueryOrFragment(url)
+        const { family, sources, properties } = extractPostcssFontFace(rule)
+        if (!family)
+          continue
+
+        // A rule declares a single family, so fallbacks are generated from the first
+        // source we can read.
+        for (const url of sources) {
+          const source = withoutQueryOrFragment(url)
           if (!source || !supportedExtensions.some(e => source.endsWith(e)))
             continue
 
@@ -146,28 +177,15 @@ function fontaine(options: FontainePostcssOptions): Plugin {
         if (isFontFaceRule(decl.parent as Node | undefined))
           return
 
-        const value = parse(decl.value, { context: 'value', positions: true })
-        /* v8 ignore next 2 -- `value` context always yields a Value node or throws */
-        if (value.type !== 'Value')
+        const value = parseCssValue(decl.value, true)
+        if (!value)
           return
 
-        for (const child of value.children) {
-          let family: string | undefined
-          if (child.type === 'String')
-            family = withoutQuotes(child.value)
-          else if (child.type === 'Identifier' && !cssWideKeywords.has(child.name.toLowerCase()))
-            family = child.name
-
-          if (!family)
-            continue
-
-          // The `@font-face` rule for this family may live in another stylesheet, so a
-          // fallback is appended regardless of whether one was generated here.
-          if (!genericCSSFamilies.has(family.toLowerCase())) {
-            const offset = child.loc!.end.offset
-            decl.value = `${decl.value.slice(0, offset)}, "${fallbackName(family)}"${decl.value.slice(offset)}`
-          }
-          return
+        const result = extractFontFamily(value, name => cssWideKeywords.has(name.toLowerCase()))
+        // The `@font-face` rule for this family may live in another stylesheet, so a
+        // fallback is appended regardless of whether one was generated here.
+        if (result && !genericCSSFamilies.has(result.family.toLowerCase())) {
+          decl.value = `${decl.value.slice(0, result.end)}, "${fallbackName(result.family)}"${decl.value.slice(result.end)}`
         }
       })
     },

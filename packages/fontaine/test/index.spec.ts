@@ -5,7 +5,7 @@ import { parse } from 'css-tree'
 import { getRandomPort } from 'get-port-please'
 import handler from 'serve-handler'
 import { describe, expect, it } from 'vitest'
-import { generateFallbackName, generateFontFace, isStylesheetRelative, parseFontFace } from '../src/css'
+import { generateFallbackName, generateFontFace, isStylesheetRelative, PARSE_OPTIONS, parseFontFace } from '../src/css'
 import { getMetricsForFamily, readMetrics, readVariationWidths } from '../src/metrics'
 
 const fixtureURL = new URL('../playground/fonts/font.ttf', import.meta.url)
@@ -559,5 +559,79 @@ describe('parseFontFace', () => {
         },
       ]
     `)
+  })
+
+  it('should handle pre-parsed ASTs with Raw values and non-font-face at-rules', () => {
+    const css = `
+      @media screen { .a { color: red; } }
+      @font-face {
+        font-family: Open Sans, sans-serif;
+        font-weight: ;
+        font-style: oblique 10deg;
+        src: url("/fonts/open-sans.woff2") format("woff2");
+      }
+    `
+    const rawAst = parse(css, PARSE_OPTIONS)
+    expect(parseFontFace(rawAst)).toEqual([
+      {
+        family: 'Open Sans',
+        index: css.indexOf('@font-face'),
+        properties: { 'font-style': 'oblique 10deg' },
+        source: '/fonts/open-sans.woff2',
+      },
+    ])
+
+    const fullAst = parse(css, { positions: true })
+    expect(parseFontFace(fullAst)).toEqual(parseFontFace(rawAst))
+  })
+
+  it('should ignore malformed src values', () => {
+    const css = `@font-face {
+      font-family: Roboto;
+      src: ~broken~;
+    }`
+    for (const input of [
+      css,
+      parse(css, PARSE_OPTIONS),
+    ]) {
+      expect(parseFontFace(input)).toEqual([
+        {
+          family: 'Roboto',
+          index: 0,
+          properties: {},
+        },
+      ])
+    }
+  })
+
+  it('should use the last repeated font-face descriptor', () => {
+    const css = `@font-face {
+      font-family: Roboto;
+      font-weight: 400;
+      font-weight: 700;
+      font-style: normal;
+      font-style: italic;
+      font-stretch: 75%;
+      font-stretch: 125%;
+      src: url('/fonts/roboto.woff2');
+    }`
+    for (const input of [
+      css,
+      parse(css, PARSE_OPTIONS),
+      parse(css, { positions: true }),
+    ]) {
+      expect(parseFontFace(input)).toEqual([
+        {
+          index: 0,
+          family: 'Roboto',
+          source: '/fonts/roboto.woff2',
+          properties: {
+            'font-weight': '700',
+            'font-style': 'italic',
+            'font-stretch': '125%',
+          },
+        },
+      ])
+    }
   })
 })

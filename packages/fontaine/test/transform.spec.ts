@@ -1,14 +1,20 @@
 import type { RollupPlugin } from 'unplugin'
 import type { FontaineTransformOptions } from '../src/transform'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fromUrl } from '@capsizecss/unpack'
 import { fromFile } from '@capsizecss/unpack/fs'
+import { parse } from 'css-tree'
 import { describe, expect, it, vi } from 'vitest'
 import { FontaineTransform } from '../src'
+import { PARSE_OPTIONS } from '../src/css'
+import { blankLineComments, extractCssImports } from '../src/transform'
 
 vi.mock('@capsizecss/unpack', { spy: true })
 vi.mock('@capsizecss/unpack/fs', { spy: true })
+vi.mock('css-tree', { spy: true })
 
 describe('fontaine transform', () => {
   it('should not process non-CSS files', async () => {
@@ -863,6 +869,179 @@ describe('fontaine transform', () => {
             }"
         `)
     })
+  })
+
+  describe('deferred parsing and early bailout', () => {
+    it('should skip parsing when code has no @font-face, @import, or font-family', async () => {
+      vi.mocked(parse).mockClear()
+      for (const css of [
+        `.card { display: grid; color: red; background: linear-gradient(red, blue); }`,
+        `:root { --font-family: Poppins; --my-font-family: Inter; }`,
+        `.font-family-mono, .my-font-family { color: red; }`,
+      ]) {
+        expect(await transform(css, {}, 'app.css')).toBeUndefined()
+        expect(await transform(css, {}, 'app.scss')).toBeUndefined()
+      }
+      expect(parse).not.toHaveBeenCalled()
+    })
+
+    it('should parse stylesheets lazily and only re-parse relevant values', async () => {
+      vi.mocked(parse).mockClear()
+      const result = await transform([
+        '@charset "utf-8";',
+        '@media screen {',
+        '  .card:where(.active) {',
+        '    color: red;',
+        '    background: linear-gradient(135deg, #000, #fff);',
+        '    font-family: /* lead */ Poppins, sans-serif !important;',
+        '  }',
+        '}',
+        '.title {',
+        '  FONT-FAMILY: Open /* mid */ Sans !important;',
+        '}',
+        '.spaced {',
+        '  font-family /* comment */ : Poppins;',
+        '}',
+        '.quote {',
+        '  font-family: "Open Sans" /* trail */ !important;',
+        '}',
+        '.tight {',
+        '  font-family: Poppins/*no-space*/!important;',
+        '}',
+      ].join('\n'))
+
+      expect(result).toBe([
+        '@charset "utf-8";',
+        '@media screen {',
+        '  .card:where(.active) {',
+        '    color: red;',
+        '    background: linear-gradient(135deg, #000, #fff);',
+        '    font-family: /* lead */ Poppins, "Poppins fallback", sans-serif !important;',
+        '  }',
+        '}',
+        '.title {',
+        '  FONT-FAMILY: Open /* mid */ Sans, "Open Sans fallback" !important;',
+        '}',
+        '.spaced {',
+        '  font-family /* comment */ : Poppins, "Poppins fallback";',
+        '}',
+        '.quote {',
+        '  font-family: "Open Sans", "Open Sans fallback" /* trail */ !important;',
+        '}',
+        '.tight {',
+        '  font-family: Poppins, "Poppins fallback"/*no-space*/!important;',
+        '}',
+      ].join('\n'))
+
+      const calls = vi.mocked(parse).mock.calls
+      expect(calls[0]?.[1]).toEqual(PARSE_OPTIONS)
+      const valueParses = calls.filter(([, options]) => options?.context === 'value')
+      expect(valueParses).toHaveLength(5)
+
+      for (const filename of ['app.css', 'app.scss']) {
+        expect(await transform('.spaced { font-family /* comment */ : Poppins; }', {}, filename))
+          .toBe('.spaced { font-family /* comment */ : Poppins, "Poppins fallback"; }')
+      }
+
+      expect(await transform('.scss-comment { font-family // note\n : Poppins; }', {}, 'app.scss'))
+        .toBe('.scss-comment { font-family // note\n : Poppins, "Poppins fallback"; }')
+    })
+
+    it('should handle comment-heavy inputs after `font-family` in linear time', async () => {
+      expect(await transform(`.font-family${'/**/'.repeat(100)} { color: red; }`, {}, 'app.css')).toBeUndefined()
+      expect(await transform(`/* ${'font-family/*'.repeat(2000)} end */ .x { color: red; }`, {}, 'app.css')).toBeUndefined()
+    })
+
+    it('should ignore declarations inside imported stylesheets while collecting nested @font-face rules', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'fontaine-imported-'))
+      try {
+        await writeFile(join(dir, 'page.css'), '@import "./missing.css";\n@page { font-family: Poppins; }\n')
+        const entry = `@import "./page.css";\n/*${'.'.repeat(100)}*/`
+        expect(await transform(entry, {}, join(dir, 'entry.css'))).toBeUndefined()
+
+        await writeFile(join(dir, 'nested-face.scss'), '.theme { @font-face { font-family: Poppins; src: url("./poppins.woff2"); } }\n')
+        const nestedResult = await transform('@import "./nested-face.scss";', {}, join(dir, 'app.scss'))
+        expect(nestedResult).toContain('font-family: "Poppins fallback";')
+      }
+      finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+
+    it('should ignore rules inside imported stylesheets while collecting nested imports', async () => {
+      const cssFilename = fileURLToPath(new URL('./test.css', import.meta.url))
+      const result = await transform(`
+        @import "./fixtures/with-comments.scss";
+        .bar { font-family: Poppins; }
+      `, {}, cssFilename)
+      expect(result).toContain('font-family: "Poppins fallback"')
+      expect(result).toContain('.bar { font-family: Poppins, "Poppins fallback"; }')
+    })
+
+    it('should handle malformed, empty, and non-absolute @import rules gracefully', async () => {
+      const cssFilename = fileURLToPath(new URL('./test.css', import.meta.url))
+      const result = await transform(`
+        @import;
+        @import ~broken~;
+        @import "./fixtures/imported.css" screen and (min-width: 600px);
+        @import "./fixtures/imported.css" supports(display: grid);
+        .foo { font-family: Poppins; }
+      `, {}, cssFilename)
+      expect(result).toContain('font-family: Poppins, "Poppins fallback";')
+      expect(result).not.toContain('@font-face')
+
+      expect(await transform(`@import "./fixtures/imported.css"; .foo { font-family: Poppins; }`, {}, 'relative.css'))
+        .toBe('@import "./fixtures/imported.css"; .foo { font-family: Poppins, "Poppins fallback"; }')
+    })
+
+    it('should extract imports from both Raw and pre-parsed AtrulePrelude ASTs', () => {
+      const css = `
+        @media screen { .a { color: red; } }
+        @import "./a.css?v=1#top";
+        @import url("./b.css") layer(base);
+        @import "./c.css" screen and (max-width: 600px);
+        @import "./d.css" supports(display: flex);
+        @import ~broken~;
+        @import;
+      `
+      const fromRaw = extractCssImports(parse(css, PARSE_OPTIONS))
+      const fromParsed = extractCssImports(parse(css, { positions: true }))
+      expect(fromRaw).toEqual(fromParsed)
+      expect(fromRaw.map(i => i.specifier)).toEqual(['./a.css', './b.css'])
+    })
+  })
+})
+
+describe('blankLineComments', () => {
+  it('should return the original string reference when there are no `//` sequences', () => {
+    const css = `.foo { color: red; font-family: Poppins; }`
+    expect(blankLineComments(css)).toBe(css)
+  })
+
+  it('should return the original string reference when `//` only appears in strings, comments, or url()', () => {
+    const css = [
+      '/* https://example.com/block.css */',
+      '.foo {',
+      '  background: url(https://example.com/a.png);',
+      '  mask: URL(https://example.com/b.png);',
+      '  content: "https://example.com";',
+      '  --single: \'https://example.com\';',
+      '}',
+    ].join('\n')
+    expect(blankLineComments(css)).toBe(css)
+  })
+
+  it('should blank SCSS line comments while preserving exact offsets', () => {
+    const scss = '// header\n.foo {\n  grid-column: 1 / 2;\n  background: url(https://example.com/a.png); // inline\n  content: "a//b";\n}\n// trailing'
+    const blanked = blankLineComments(scss)
+    expect(blanked.length).toBe(scss.length)
+    expect(blanked).toBe('         \n.foo {\n  grid-column: 1 / 2;\n  background: url(https://example.com/a.png);          \n  content: "a//b";\n}\n           ')
+  })
+
+  it('should tolerate unterminated strings, block comments, and url() containing `//`', () => {
+    expect(blankLineComments(`.foo { content: 'https://unterminated`)).toBe(`.foo { content: 'https://unterminated`)
+    expect(blankLineComments(`.foo {} /* https://unterminated`)).toBe(`.foo {} /* https://unterminated`)
+    expect(blankLineComments(`.foo { background: url(https://unterminated`)).toBe(`.foo { background: url(https://unterminated`)
   })
 })
 
