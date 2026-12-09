@@ -106,6 +106,49 @@ describe('transformCSS', () => {
     expect(await transform(nestedFontFace)).toBe(nestedFontFace)
   })
 
+  it('should ignore unparseable declaration values without throwing', async () => {
+    const css = [
+      `@font-face { font-family: ~broken~; src: local("Broken"); }`,
+      `.a { font-family: $font-stack; }`,
+      `.b { font-family: #{$font}; }`,
+      `.c { font-family: ~broken~; }`,
+      `.d { font-family: 'Inter'; }`,
+    ].join('\n')
+
+    const result = await transform(css)
+    expect(result).toContain(`url("/inter.woff2")`)
+    expect(result).toContain(`.a { font-family: $font-stack; }`)
+    expect(result).toContain(`.b { font-family: #{$font}; }`)
+    expect(result).toContain(`.c { font-family: ~broken~; }`)
+  })
+
+  it('should match CSS property and at-rule names case-insensitively', async () => {
+    const css = [
+      `@LAYER base;`,
+      `@FONT-FACE { FONT-FAMILY: 'Inter'; src: local("Inter"); }`,
+      `h1 { FONT-FAMILY: 'Poppins'; }`,
+      `p { FONT: 1rem 'Lato'; }`,
+      `span { FONT-FAMILY: 'Inter'; }`,
+    ].join('\n')
+
+    const result = await transform(css, {
+      resolveFontFace: family => ({
+        fonts: [
+          {
+            src: [
+              { url: `/${family.toLowerCase()}.woff2`, format: 'woff2' },
+            ],
+          },
+        ],
+      }),
+    })
+
+    expect(result.indexOf('@font-face')).toBeGreaterThan(result.indexOf('@LAYER base;'))
+    expect(result).toContain(`url("/poppins.woff2")`)
+    expect(result).toContain(`url("/lato.woff2")`)
+    expect(result).not.toContain(`url("/inter.woff2")`)
+  })
+
   it('should compute fallback insertion offsets independently across sibling nested blocks', async () => {
     const css = `.a { div { font-family: 'Poppins', sans-serif; } }\n.b { p { font-family: 'Inter', sans-serif; } }`
     const result = await transform(css, {

@@ -104,7 +104,15 @@ function resolveMeasuredFaces(fonts: NormalizedFontFaceData[]): NormalizedFontFa
   })
 }
 
-export const FONT_PROPERTY_RE: RegExp = /(?:^|[^\w-])font(?:-family)?\s*(?:\/\*[\s\S]*?\*\/\s*)*:/
+export const FONT_PROPERTY_RE: RegExp = /(?:^|[^\w-])font(?:-family)?\s*(?:\/\*[\s\S]*?\*\/\s*)*:/i
+
+function isFontFamilyProperty(property: string): boolean {
+  return property === 'font-family' || (property.length === 11 && property.toLowerCase() === 'font-family')
+}
+
+function isFontProperty(property: string): boolean {
+  return isFontFamilyProperty(property) || property === 'font' || (property.length === 4 && property.toLowerCase() === 'font')
+}
 
 function mayContainFontDeclaration(
   code: string,
@@ -132,7 +140,7 @@ function shouldSkipDeclaration(
 ): boolean {
   if (atRuleName === 'font-face')
     return true
-  if (property === 'font-family' || property === 'font')
+  if (isFontProperty(property))
     return false
   if (!processCSSVariables)
     return true
@@ -231,14 +239,15 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
     for (const child of children) {
       switch (child.type) {
         case 'Atrule': {
+          const name = child.name.toLowerCase()
           if (
             isTopLevel
-            && (child.name === 'charset' || child.name === 'import' || child.name === 'namespace' || (child.name === 'layer' && child.prelude))
+            && (name === 'charset' || name === 'import' || name === 'namespace' || (name === 'layer' && child.prelude))
           ) {
             safeInsertionIndex = Math.max(safeInsertionIndex, child.loc!.end.offset)
           }
           if (child.block) {
-            visitChildren(child.block.children, parentOffset, isTopLevel, child.name)
+            visitChildren(child.block.children, parentOffset, isTopLevel, name)
           }
           break
         }
@@ -249,7 +258,7 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
           break
         }
         case 'Declaration': {
-          if (atRuleName === 'font-face' && child.property === 'font-family') {
+          if (atRuleName === 'font-face' && isFontFamilyProperty(child.property)) {
             for (const family of extractFontFamilies(child)) {
               existingFontFamilies.add(family)
             }
