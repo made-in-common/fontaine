@@ -27,7 +27,7 @@ import { createResolver, getFamilyOverride } from './resolve'
 import { createFontlessStorage } from './storage'
 import { getSubsetterVersion, subsetFontData } from './subset'
 import { isFetchableURL, joinURL } from './url'
-import { renderDeclaration, transformCSS } from './utils'
+import { FONT_PROPERTY_RE, renderDeclaration, transformCSS } from './utils'
 
 // Copied from @tailwindcss-vite
 const CSS_LANG_QUERY_RE = /&lang\.css/
@@ -38,8 +38,6 @@ const EMPTY_SOURCE = new Uint8Array()
 // Fonts declared `global` have no stylesheet of their own, so their declarations are
 // keyed by this synthetic id in `fontsToPreload` and in minification diagnostics.
 const GLOBAL_CSS_ID = '\0fontless:global.css'
-
-const FONT_FAMILY_RE = /font-family\s*:/
 
 const CSS_EXTENSIONS_RE = /\.(?:css|scss|sass|postcss|pcss|less|stylus|styl)(?:\?[^.]+)?$/
 
@@ -467,15 +465,15 @@ export function fontless(_options?: FontlessOptions): Plugin[] {
           include: [CSS_EXTENSIONS_RE, CSS_LANG_QUERY_RE, INLINE_STYLE_ID_RE],
         },
         code: {
-          // Early return if no font-family is used in this CSS, unless DevTools may be enabled,
-          // where such stylesheets clear the families they previously used
-          exclude: !options.processCSSVariables && options.devtools === false
-            ? [/^(?!.*font-family\s*:).*$/s]
+          // Early return if no `font` or `font-family` property is used in this CSS, unless DevTools
+          // may be enabled, where such stylesheets clear the families they previously used
+          include: !options.processCSSVariables && options.devtools === false
+            ? [FONT_PROPERTY_RE]
             : undefined,
         },
       },
       async handler(code, id) {
-        if (!options.processCSSVariables && !exposeToDevtools && !FONT_FAMILY_RE.test(code)) {
+        if (!options.processCSSVariables && !exposeToDevtools && !FONT_PROPERTY_RE.test(code)) {
           return
         }
 

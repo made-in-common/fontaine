@@ -186,27 +186,40 @@ function fontShorthandFamilyIndex(children: CssNode[]): number {
 }
 
 function familyChildren(node: Declaration): CssNode[] {
-  const children = parseValue(node).children.toArray()
+  const value = parseValue(node)
+  if (!value) {
+    return []
+  }
+  const children = value.children.toArray()
   return node.property.toLowerCase() === 'font'
     ? children.slice(fontShorthandFamilyIndex(children))
     : children
 }
 
-const parsedValues = new WeakMap<Raw, Value>()
+const parsedValues = new WeakMap<Raw, Value | null>()
 
-function parseValue(node: Declaration): Value {
+function parseValue(node: Declaration): Value | undefined {
   if (node.value.type !== 'Raw')
     return node.value
   let value = parsedValues.get(node.value)
-  if (!value) {
-    value = parse(node.value.value, { context: 'value', positions: true, offset: node.value.loc?.start.offset }) as Value
+  if (value === undefined) {
+    try {
+      value = parse(node.value.value, { context: 'value', positions: true, offset: node.value.loc?.start.offset }) as Value
+    }
+    catch {
+      value = null
+    }
     parsedValues.set(node.value, value)
   }
-  return value
+  return value ?? undefined
 }
 
 export function extractGeneric(node: Declaration): GenericCSSFamily | undefined {
-  for (const child of parseValue(node).children) {
+  const value = parseValue(node)
+  if (!value) {
+    return
+  }
+  for (const child of value.children) {
     if (child.type === 'Identifier' && genericCSSFamilies.has(child.name as GenericCSSFamily)) {
       return child.name as GenericCSSFamily
     }
