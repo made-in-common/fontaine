@@ -276,6 +276,10 @@ describe('parsing css', () => {
       `j { font: var(--weight) 600 12px Inter, sans-serif }`,
       `k { font: var(--weight) var(--size) Inter, sans-serif }`,
       `l { font: var(--font) }`,
+      `m { font: calc(16px) Bold, sans-serif }`,
+      `n { font: italic calc(1rem + 2px) Bold, sans-serif }`,
+      `o { font: calc(50%) Bold, sans-serif }`,
+      `p { font: calc(var(--x) + 16px) Bold, sans-serif }`,
     ].join(' '), { positions: true })
 
     const extracted: string[][] = []
@@ -298,6 +302,10 @@ describe('parsing css', () => {
       ['Inter'],
       ['Inter'],
       [],
+      ['Bold'],
+      ['Bold'],
+      ['Bold'],
+      ['Bold'],
     ])
   })
 

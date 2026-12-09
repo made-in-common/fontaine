@@ -1,4 +1,4 @@
-import type { CssNode, Declaration, Value } from 'css-tree'
+import type { CssNode, Declaration, FunctionNode, Value } from 'css-tree'
 import type { FontFaceData } from 'unifont'
 import { parse } from 'css-tree'
 
@@ -130,6 +130,11 @@ function isFontWeightNumber(value: string): boolean {
   return weight >= 1 && weight <= 1000
 }
 
+/** Whether a function computes a length or percentage, and so supplies the `font` shorthand size rather than a prefix component. */
+function isNumericFunction(node: FunctionNode): boolean {
+  return node.children.toArray().some(child => child.type === 'Dimension' || child.type === 'Percentage')
+}
+
 /**
  * Whether a node is a `font` shorthand component other than the size.
  *
@@ -158,7 +163,10 @@ function fontShorthandFamilyIndex(children: CssNode[]): number {
       afterOblique = false
       continue
     }
-    if (child.type === 'Function' && isShorthandPrefix(children[index + 1])) {
+    if (child.type === 'Function') {
+      if (isNumericFunction(child) || !isShorthandPrefix(children[index + 1])) {
+        break
+      }
       afterOblique = false
       continue
     }
