@@ -1,7 +1,14 @@
 import type { Font } from '@capsizecss/unpack'
-import type { CssNode, Value } from 'css-tree'
+import type { Atrule, CssNode, Raw, Value } from 'css-tree'
 import { generate, parse, walk } from 'css-tree'
 import { char, charIn, createRegExp, oneOrMore } from 'magic-regexp'
+
+export const PARSE_OPTIONS = {
+  positions: true,
+  parseRulePrelude: false,
+  parseAtrulePrelude: false,
+  parseValue: false,
+} as const
 
 // See: https://github.com/seek-oss/capsize/blob/master/packages/core/src/round.ts
 function toPercentage(value: number, fractionDigits = 4) {
@@ -114,12 +121,55 @@ genericFamilyLocals['ui-sans-serif'] = genericFamilyLocals['sans-serif']!
 genericFamilyLocals['ui-monospace'] = genericFamilyLocals.monospace!
 genericFamilyLocals['ui-rounded'] = genericFamilyLocals['system-ui']!
 
-const fontProperties = new Set(['font-weight', 'font-style', 'font-stretch'])
+export const fontProperties: Set<string> = new Set(['font-weight', 'font-style', 'font-stretch'])
 
-interface FontProperties {
+export interface FontProperties {
   'font-weight'?: string
   'font-style'?: string
   'font-stretch'?: string
+}
+
+export interface ParsedFontFace {
+  index: number
+  family: string
+  source?: string
+  properties: FontProperties
+}
+
+export function parseCssValue(value: Value | Raw | string, positions = false): Value | undefined {
+  let raw: string
+  let offset: number | undefined
+  if (typeof value === 'string') {
+    raw = value
+  }
+  else {
+    if (value.type === 'Value')
+      return value
+    raw = value.value
+    offset = value.loc?.start.offset
+  }
+  try {
+    return parse(raw, positions
+      ? { context: 'value', positions: true, offset }
+      : { context: 'value' }) as Value
+  }
+  catch {
+    return undefined
+  }
+}
+
+export function extractSrcUrls(value: Value): string[] {
+  const sources: string[] = []
+  walk(value, {
+    visit: 'Url',
+    enter(urlNode) {
+      const source = withoutQuotes(urlNode.value)
+      if (source) {
+        sources.push(source)
+      }
+    },
+  })
+  return sources
 }
 
 /**
@@ -139,12 +189,12 @@ export function extractFontFamily(value: Value, skip: (name: string) => boolean)
     if (child.type === 'String') {
       return {
         family: withoutQuotes(child.value),
-        end: child.loc!.end.offset,
+        end: child.loc?.end.offset ?? 0,
       }
     }
     if (child.type === 'Identifier' && !skip(child.name)) {
       names.push(child.name)
-      end = child.loc!.end.offset
+      end = child.loc?.end.offset ?? 0
     }
     else if (names.length && child.type === 'Operator' && child.value === ',') {
       break
@@ -158,76 +208,82 @@ export function extractFontFamily(value: Value, skip: (name: string) => boolean)
     : undefined
 }
 
+export function parseFontFaceRule(node: Atrule): Array<ParsedFontFace> {
+  if (!node.block)
+    return []
+
+  let family: string | undefined
+  const sources: string[] = []
+  const properties: FontProperties = {}
+
+  for (const declaration of node.block.children) {
+    if (declaration.type !== 'Declaration')
+      continue
+
+    const prop = declaration.property.toLowerCase()
+    if (prop === 'font-family') {
+      const value = parseCssValue(declaration.value)
+      const result = value && extractFontFamily(value, name => genericCSSFamilies.has(name.toLowerCase()))
+      if (result)
+        family = result.family
+    }
+    else if (fontProperties.has(prop)) {
+      const value = parseCssValue(declaration.value)
+      if (value) {
+        let propValue = ''
+        for (const child of value.children) {
+          propValue += (propValue ? ' ' : '') + generate(child)
+        }
+        if (propValue)
+          properties[prop as keyof FontProperties] = propValue
+      }
+    }
+    else if (prop === 'src') {
+      const value = parseCssValue(declaration.value)
+      if (value)
+        sources.push(...extractSrcUrls(value))
+    }
+  }
+
+  if (!family)
+    return []
+
+  const index = node.loc!.start.offset
+  if (!sources.length) {
+    return [
+      { index, family, properties },
+    ]
+  }
+
+  return sources.map(source => ({
+    index,
+    family,
+    source,
+    properties,
+  }))
+}
+
 /**
  * Extracts font family and source information from a CSS @font-face rule using css-tree.
  *
  * @param {string} css - The CSS containing @font-face rules
  * @returns Array<{ family?: string, source?: string }> - Array of objects with font family and source information
  */
-export function parseFontFace(css: string | CssNode): Array<{ index: number, family: string, source?: string, properties: FontProperties }> {
-  const families: Array<{ index: number, family: string, source?: string, properties: FontProperties }> = []
+export function parseFontFace(css: string | CssNode): Array<ParsedFontFace> {
+  if (typeof css === 'string' && !/@font-face/i.test(css))
+    return []
+
+  const families: Array<ParsedFontFace> = []
   const ast = typeof css === 'string'
-    ? parse(css, { positions: true })
+    ? parse(css, PARSE_OPTIONS)
     : css
 
   walk(ast, {
     visit: 'Atrule',
     enter(node) {
-      if (node.name !== 'font-face')
+      if (node.name.toLowerCase() !== 'font-face')
         return
-
-      let family: string | undefined
-      const sources: string[] = []
-      const properties: FontProperties = {}
-
-      if (node.block) {
-        walk(node.block, {
-          visit: 'Declaration',
-          enter(declaration) {
-            if (declaration.property === 'font-family' && declaration.value.type === 'Value') {
-              const result = extractFontFamily(declaration.value, name => genericCSSFamilies.has(name))
-              if (result)
-                family = result.family
-            }
-
-            if (fontProperties.has(declaration.property)) {
-              if (declaration.value.type === 'Value') {
-                for (const child of declaration.value.children) {
-                  const hasValue = !!properties[declaration.property as keyof FontProperties]
-                  properties[declaration.property as keyof FontProperties] ||= ''
-                  properties[declaration.property as keyof FontProperties] += (hasValue ? ' ' : '') + generate(child)
-                }
-              }
-            }
-
-            if (declaration.property === 'src') {
-              walk(declaration.value, {
-                visit: 'Url',
-                enter(urlNode) {
-                  const source = withoutQuotes(urlNode.value)
-                  if (source) {
-                    sources.push(source)
-                  }
-                },
-              })
-            }
-          },
-        })
-      }
-
-      if (family) {
-        for (const source of sources) {
-          families.push({
-            index: node.loc!.start.offset,
-            family,
-            source,
-            properties,
-          })
-        }
-        if (!sources.length) {
-          families.push({ index: node.loc!.start.offset, family, properties })
-        }
-      }
+      families.push(...parseFontFaceRule(node))
     },
   })
 

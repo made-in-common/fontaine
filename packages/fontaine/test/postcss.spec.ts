@@ -4,11 +4,13 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fromFile } from '@capsizecss/unpack/fs'
+import { parse } from 'css-tree'
 import postcss from 'postcss'
 import { describe, expect, it, vi } from 'vitest'
 import fontaine from '../src/postcss'
 
 vi.mock('@capsizecss/unpack/fs', { spy: true })
+vi.mock('css-tree', { spy: true })
 
 /**
  * Stands in for a preprocessor such as Sass: replaces `@import` rules with the contents of
@@ -439,6 +441,88 @@ describe('fontaine postcss plugin', () => {
     `, {
       fallbackName: name => `${name}-override`,
     })).toContain('font-family: Poppins, "Poppins-override";')
+  })
+
+  it('should extract @font-face declarations directly without re-parsing the rule as a stylesheet', async () => {
+    vi.mocked(parse).mockClear()
+    const result = await process(`
+      @font-face {
+        font-family: Open Sans, sans-serif;
+        font-display: swap;
+        font-weight: 400 700;
+        font-style: oblique /* comment */ 10deg;
+        font-stretch: 75%   125%;
+        src: url('open-sans.eot') format('embedded-opentype'),
+             url('open-sans.woff2?v=1#hash') format('woff2');
+      }
+      .title {
+        font-family: Open Sans, sans-serif;
+      }
+    `)
+
+    const generated: postcss.AtRule[] = []
+    postcss.parse(result).walkAtRules('font-face', (rule) => {
+      if (rule.nodes?.some(node => node.type === 'decl' && node.prop === 'font-family' && node.value === '"Open Sans fallback"'))
+        generated.push(rule)
+    })
+    expect(generated).toHaveLength(2)
+    for (const rule of generated) {
+      const descriptors = Object.fromEntries(
+        (rule.nodes ?? [])
+          .filter((node): node is postcss.Declaration => node.type === 'decl')
+          .map(node => [node.prop, node.value]),
+      )
+      expect(descriptors).toMatchObject({
+        'font-family': '"Open Sans fallback"',
+        'font-weight': '400 700',
+        'font-style': 'oblique 10deg',
+        'font-stretch': '75% 125%',
+      })
+    }
+    expect(result).toContain('font-family: Open Sans, "Open Sans fallback", sans-serif;')
+
+    const calls = vi.mocked(parse).mock.calls
+    expect(calls.every(([, options]) => options?.context === 'value')).toBe(true)
+    expect(calls).toHaveLength(3)
+  })
+
+  it('should handle missing, empty, or malformed declarations in PostCSS gracefully', async () => {
+    const result = await process(`
+      @font-face {
+        src: url('no-family.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: sans-serif;
+        src: url('generic.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: Poppins;
+        src: ~broken~;
+      }
+      .broken {
+        font-family: ~broken~;
+      }
+    `)
+
+    expect(result).not.toContain('size-adjust')
+    expect(result).toContain('font-family: ~broken~;')
+
+    const emptyDescriptorResult = await process(`
+      @font-face {
+        font-family: Poppins;
+        font-weight: ;
+        src: url('poppins.woff2') format('woff2');
+      }
+    `)
+    const generated: postcss.AtRule[] = []
+    postcss.parse(emptyDescriptorResult).walkAtRules('font-face', (rule) => {
+      if (rule.nodes?.some(node => node.type === 'decl' && node.prop === 'font-family' && node.value === '"Poppins fallback"'))
+        generated.push(rule)
+    })
+    expect(generated).toHaveLength(2)
+    for (const rule of generated) {
+      expect((rule.nodes ?? []).filter(node => node.type === 'decl' && node.prop === 'font-weight')).toHaveLength(0)
+    }
   })
 })
 

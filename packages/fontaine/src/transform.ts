@@ -1,4 +1,5 @@
-import type { CssNode } from 'css-tree'
+import type { Atrule, CssNode } from 'css-tree'
+import type { ParsedFontFace } from './css'
 import type { FontCategory } from './fallbacks'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -8,7 +9,7 @@ import { parse, walk } from 'css-tree'
 import { anyOf, char, createRegExp, exactly, oneOrMore } from 'magic-regexp'
 import MagicString from 'magic-string'
 import { createUnplugin } from 'unplugin'
-import { cssWideKeywords, extractFontFamily, generateFallbackName, generateFontFace, genericCSSFamilies, parseFontFace, withoutQueryOrFragment, withoutQuotes } from './css'
+import { cssWideKeywords, extractFontFamily, generateFallbackName, generateFontFace, genericCSSFamilies, PARSE_OPTIONS, parseCssValue, parseFontFaceRule, withoutQueryOrFragment, withoutQuotes } from './css'
 import { resolveCategoryFallbacks } from './fallbacks'
 import { getMetricsForFamily, readMetricsForSource } from './metrics'
 
@@ -88,6 +89,9 @@ interface CssImport {
   end: number
 }
 
+const RELEVANT_CSS_RE = /@font-face|@import|font-family/i
+const IMPORTED_CSS_RE = /@font-face|@import/i
+
 const SCSS_RE = createRegExp(
   exactly('.')
     .and(anyOf('sass', 'scss'))
@@ -102,8 +106,12 @@ const SCSS_RE = createRegExp(
  * remainder of the file as a single `Raw` node, which hides every at-rule that
  * follows it.
  */
-function blankLineComments(code: string): string {
+export function blankLineComments(code: string): string {
+  if (!code.includes('//'))
+    return code
+
   let result = ''
+  let lastIndex = 0
   let index = 0
 
   while (index < code.length) {
@@ -111,79 +119,106 @@ function blankLineComments(code: string): string {
 
     if (char === '"' || char === '\'') {
       const end = code.indexOf(char, index + 1)
-      const stop = end === -1
+      index = end === -1
         ? code.length
         : end + 1
-      result += code.slice(index, stop)
-      index = stop
       continue
     }
 
-    if (char === '/' && code[index + 1] === '*') {
-      const end = code.indexOf('*/', index + 2)
-      const stop = end === -1
-        ? code.length
-        : end + 2
-      result += code.slice(index, stop)
-      index = stop
-      continue
+    if (char === '/') {
+      const next = code[index + 1]
+      if (next === '*') {
+        const end = code.indexOf('*/', index + 2)
+        index = end === -1
+          ? code.length
+          : end + 2
+        continue
+      }
+
+      if (next === '/') {
+        const newline = code.indexOf('\n', index + 2)
+        const stop = newline === -1
+          ? code.length
+          : newline
+        result += code.slice(lastIndex, index) + ' '.repeat(stop - index)
+        index = stop
+        lastIndex = stop
+        continue
+      }
     }
 
     // `url(...)` is unquoted, so its `//` must not be treated as a comment
-    if ((char === 'u' || char === 'U') && /^url\(/i.test(code.slice(index, index + 4))) {
-      const end = code.indexOf(')', index)
-      const stop = end === -1
+    if (
+      (char === 'u' || char === 'U')
+      && (code[index + 1] === 'r' || code[index + 1] === 'R')
+      && (code[index + 2] === 'l' || code[index + 2] === 'L')
+      && code[index + 3] === '('
+    ) {
+      const end = code.indexOf(')', index + 4)
+      index = end === -1
         ? code.length
         : end + 1
-      result += code.slice(index, stop)
-      index = stop
       continue
     }
 
-    if (char === '/' && code[index + 1] === '/') {
-      const newline = code.indexOf('\n', index)
-      const stop = newline === -1
-        ? code.length
-        : newline
-      result += ' '.repeat(stop - index)
-      index = stop
-      continue
-    }
-
-    result += char
     index++
   }
 
-  return result
+  if (lastIndex === 0)
+    return code
+
+  return lastIndex < code.length
+    ? result + code.slice(lastIndex)
+    : result
 }
 
-function extractCssImports(ast: CssNode): CssImport[] {
+function extractCssImport(node: Atrule): CssImport | undefined {
+  if (node.name.toLowerCase() !== 'import' || !node.prelude)
+    return
+
+  let prelude = node.prelude
+  if (prelude.type === 'Raw') {
+    try {
+      const parsed = parse(prelude.value, { context: 'atrulePrelude', atrule: 'import' })
+      /* v8 ignore next 2 -- `atrulePrelude` context always yields an AtrulePrelude node or throws */
+      if (parsed.type !== 'AtrulePrelude')
+        return
+      prelude = parsed
+    }
+    catch {
+      return
+    }
+  }
+
+  let specifier: string | undefined
+  let conditional = false
+  for (const child of prelude.children) {
+    if (child.type === 'String' || child.type === 'Url') {
+      specifier ||= withoutQuotes(child.value)
+    }
+    else if (child.type === 'MediaQueryList' || (child.type === 'Function' && child.name.toLowerCase() === 'supports')) {
+      // Fallback rules generated from a conditionally-imported file would
+      // apply unconditionally, so skip media- and supports-gated imports.
+      conditional = true
+    }
+  }
+
+  if (specifier && !conditional && !specifier.startsWith('http:') && !specifier.startsWith('https:') && !specifier.startsWith('data:')) {
+    return {
+      specifier: specifier.replace(/[?#].*$/, ''),
+      end: node.loc!.end.offset,
+    }
+  }
+}
+
+export function extractCssImports(ast: CssNode): CssImport[] {
   const imports: CssImport[] = []
   walk(ast, {
     visit: 'Atrule',
     enter(node) {
-      if (node.name !== 'import' || node.prelude?.type !== 'AtrulePrelude')
-        return
-
-      let specifier: string | undefined
-      let conditional = false
-      for (const child of node.prelude.children) {
-        if (child.type === 'String' || child.type === 'Url') {
-          specifier ||= withoutQuotes(child.value)
-        }
-        else if (child.type === 'MediaQueryList' || (child.type === 'Function' && child.name.toLowerCase() === 'supports')) {
-          // Fallback rules generated from a conditionally-imported file would
-          // apply unconditionally, so skip media- and supports-gated imports.
-          conditional = true
-        }
-      }
-
-      if (specifier && !conditional && !specifier.startsWith('http:') && !specifier.startsWith('https:') && !specifier.startsWith('data:')) {
-        imports.push({
-          specifier: specifier.replace(/[?#].*$/, ''),
-          end: node.loc!.end.offset,
-        })
-      }
+      const cssImport = extractCssImport(node)
+      if (cssImport)
+        imports.push(cssImport)
     },
   })
   return imports
@@ -222,22 +257,75 @@ export const FontaineTransform: ReturnType<typeof createUnplugin<FontaineTransfo
         id: [CSS_RE],
       },
       async handler(code, id) {
-        const s = new MagicString(code)
+        if (!RELEVANT_CSS_RE.test(code))
+          return
+
+        let s: MagicString | undefined
         const inserted = new Set<string>()
 
         const ast = parse(SCSS_RE.test(id)
           ? blankLineComments(code)
-          : code, { positions: true })
+          : code, PARSE_OPTIONS)
 
-        const fontFaces = parseFontFace(ast).map(face => ({ ...face, importer: id, prefix: '' }))
+        const fontFaces: Array<ParsedFontFace & { importer: string, prefix: string }> = []
+        const imports: CssImport[] = []
+        const queue: Array<{ specifier: string, importer: string }> = []
+        const collectImports = isAbsolute(id)
 
-        if (isAbsolute(id)) {
-          const imports = extractCssImports(ast)
-          const insertionIndex = imports.length
-            ? Math.max(...imports.map(i => i.end))
-            : 0
+        const collectAtrule = (node: Atrule, importer: string, insertionIndex?: number) => {
+          const name = node.name.toLowerCase()
+          if (name === 'font-face') {
+            for (const face of parseFontFaceRule(node)) {
+              fontFaces.push(insertionIndex === undefined
+                ? { ...face, importer, prefix: '' }
+                : {
+                    ...face,
+                    index: insertionIndex,
+                    importer,
+                    prefix: '\n',
+                  })
+            }
+            return walk.skip
+          }
+          if (name === 'import') {
+            if (insertionIndex !== undefined || collectImports) {
+              const cssImport = extractCssImport(node)
+              if (cssImport) {
+                if (insertionIndex === undefined)
+                  imports.push(cssImport)
+                else
+                  queue.push({ specifier: cssImport.specifier, importer })
+              }
+            }
+            return walk.skip
+          }
+        }
+
+        walk(ast, (node) => {
+          if (node.type === 'Atrule')
+            return collectAtrule(node, id)
+
+          if (node.type !== 'Declaration')
+            return
+
+          if (node.property === 'font-family' || (node.property.length === 11 && node.property.toLowerCase() === 'font-family')) {
+            const value = parseCssValue(node.value, true)
+            if (value) {
+              const result = extractFontFamily(value, name => cssWideKeywords.has(name.toLowerCase()))
+              if (result && !genericCSSFamilies.has(result.family.toLowerCase())) {
+                s ??= new MagicString(code)
+                s.appendRight(result.end, `, "${fallbackName(result.family)}"`)
+              }
+            }
+          }
+          return walk.skip
+        })
+
+        if (imports.length) {
+          const insertionIndex = Math.max(...imports.map(i => i.end))
           const seen = new Set([id])
-          const queue = imports.map(i => ({ specifier: i.specifier, importer: id }))
+          for (const { specifier } of imports)
+            queue.push({ specifier, importer: id })
 
           while (queue.length) {
             const { specifier, importer } = queue.shift()!
@@ -247,23 +335,17 @@ export const FontaineTransform: ReturnType<typeof createUnplugin<FontaineTransfo
             seen.add(resolved)
 
             const importedCss = await readFile(resolved, 'utf-8').catch(() => null)
-            if (importedCss === null)
+            if (importedCss === null || !IMPORTED_CSS_RE.test(importedCss))
               continue
 
             const importedAst = parse(SCSS_RE.test(resolved)
               ? blankLineComments(importedCss)
-              : importedCss, { positions: true })
-            for (const face of parseFontFace(importedAst)) {
-              fontFaces.push({
-                ...face,
-                index: insertionIndex,
-                importer: resolved,
-                prefix: '\n',
-              })
-            }
-            for (const nested of extractCssImports(importedAst)) {
-              queue.push({ specifier: nested.specifier, importer: resolved })
-            }
+              : importedCss, PARSE_OPTIONS)
+
+            walk(importedAst, {
+              visit: 'Atrule',
+              enter: node => collectAtrule(node, resolved, insertionIndex),
+            })
           }
         }
 
@@ -307,28 +389,12 @@ export const FontaineTransform: ReturnType<typeof createUnplugin<FontaineTransfo
             inserted.add(key)
 
             cssContext.value += fontFace
+            s ??= new MagicString(code)
             s.appendLeft(index, prefix + fontFace)
           }
         }
 
-        walk(ast, {
-          visit: 'Declaration',
-          enter(node) {
-            if (node.property !== 'font-family')
-              return
-            if (this.atrule && this.atrule.name === 'font-face')
-              return
-            if (node.value.type !== 'Value')
-              return
-
-            const result = extractFontFamily(node.value, name => cssWideKeywords.has(name.toLowerCase()))
-            if (result && !genericCSSFamilies.has(result.family.toLowerCase())) {
-              s.appendRight(result.end, `, "${fallbackName(result.family)}"`)
-            }
-          },
-        })
-
-        if (s.hasChanged()) {
+        if (s?.hasChanged()) {
           return {
             code: s.toString(),
             /* v8 ignore next 3 */
