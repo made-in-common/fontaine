@@ -114,6 +114,16 @@ const fontShorthandKeywords = new Set([
 
 const angleUnits = new Set(['deg', 'grad', 'rad', 'turn'])
 
+function isAngleValue(node: CssNode): boolean {
+  if (node.type === 'Dimension') {
+    return angleUnits.has(node.unit.toLowerCase())
+  }
+  if (node.type === 'Function') {
+    return node.children.toArray().some(child => child.type === 'Dimension' && angleUnits.has(child.unit.toLowerCase()))
+  }
+  return false
+}
+
 function isFontWeightNumber(value: string): boolean {
   const weight = Number(value)
   return weight >= 1 && weight <= 1000
@@ -128,7 +138,7 @@ function fontShorthandFamilyIndex(children: CssNode[]): number {
       afterOblique = false
       continue
     }
-    if (afterOblique && child.type === 'Dimension' && angleUnits.has(child.unit.toLowerCase())) {
+    if (afterOblique && isAngleValue(child)) {
       afterOblique = false
       continue
     }

@@ -269,6 +269,8 @@ describe('parsing css', () => {
       `c { font: 700 1rem Press Start 2P }`,
       `d { font: italic 16px 'Inter' }`,
       `e { font: caption }`,
+      `f { font: oblique calc(10deg) medium Inter, sans-serif }`,
+      `g { font: oblique calc(16px) Inter, sans-serif }`,
     ].join(' '), { positions: true })
 
     const extracted: string[][] = []
@@ -284,6 +286,8 @@ describe('parsing css', () => {
       ['Press Start 2P'],
       ['Inter'],
       [],
+      ['Inter'],
+      ['Inter'],
     ])
   })
 
