@@ -252,9 +252,7 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
           break
         }
         case 'Rule': {
-          if (child.block) {
-            visitChildren(child.block.children, parentOffset, isTopLevel, atRuleName)
-          }
+          visitChildren(child.block.children, parentOffset, isTopLevel, atRuleName)
           break
         }
         case 'Declaration': {
@@ -267,9 +265,7 @@ export async function transformCSS(options: FontFamilyInjectionPluginOptions, co
             candidates.push({ node: child, parentOffset })
           }
           // Process nested CSS until `css-tree` supports it: https://github.com/csstree/csstree/issues/268#issuecomment-2417963908
-          if (child.value.type === 'Raw') {
-            visitRaw(child.value, parentOffset)
-          }
+          visitRaw(child.value as Raw, parentOffset)
           break
         }
         case 'Raw': {

@@ -1,8 +1,9 @@
+import type { Declaration } from 'css-tree'
 import { parse, walk } from 'css-tree'
 import { describe, expect, it } from 'vitest'
 
 import { transformCSS } from '../src'
-import { addLocalFallbacks, extractFontFamilies } from '../src/css/parse'
+import { addLocalFallbacks, extractFontFamilies, extractGeneric } from '../src/css/parse'
 
 describe('parsing', () => {
   it('should add declarations for `font-family`', async () => {
@@ -664,5 +665,12 @@ describe('addLocalFallbacks', () => {
         ],
       },
     ])).toEqual(['Inter Var'])
+  })
+})
+
+describe('extractGeneric', () => {
+  it('should return undefined for unparseable raw values', () => {
+    const declaration = parse('font-family: ~broken~', { context: 'declaration', parseValue: false }) as Declaration
+    expect(extractGeneric(declaration)).toBeUndefined()
   })
 })
