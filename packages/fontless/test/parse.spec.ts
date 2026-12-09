@@ -271,6 +271,11 @@ describe('parsing css', () => {
       `e { font: caption }`,
       `f { font: oblique calc(10deg) medium Inter, sans-serif }`,
       `g { font: oblique calc(16px) Inter, sans-serif }`,
+      `h { font: var(--weight) italic 12px Inter, sans-serif }`,
+      `i { font: var(--size) Inter, sans-serif }`,
+      `j { font: var(--weight) 600 12px Inter, sans-serif }`,
+      `k { font: var(--weight) var(--size) Inter, sans-serif }`,
+      `l { font: var(--font) }`,
     ].join(' '), { positions: true })
 
     const extracted: string[][] = []
@@ -288,6 +293,11 @@ describe('parsing css', () => {
       [],
       ['Inter'],
       ['Inter'],
+      ['Inter'],
+      ['Inter'],
+      ['Inter'],
+      ['Inter'],
+      [],
     ])
   })
 

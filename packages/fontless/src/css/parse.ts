@@ -130,6 +130,21 @@ function isFontWeightNumber(value: string): boolean {
   return weight >= 1 && weight <= 1000
 }
 
+/**
+ * Whether a node is a `font` shorthand component other than the size.
+ *
+ * A `var()` only supplies the size when the family list follows it, since every other component precedes the size.
+ */
+function isShorthandPrefix(node: CssNode | undefined): boolean {
+  if (node?.type === 'Function') {
+    return true
+  }
+  if (node?.type === 'Number') {
+    return isFontWeightNumber(node.value)
+  }
+  return node?.type === 'Identifier' && fontShorthandKeywords.has(node.name.toLowerCase())
+}
+
 function fontShorthandFamilyIndex(children: CssNode[]): number {
   let index = 0
   let afterOblique = false
@@ -140,6 +155,10 @@ function fontShorthandFamilyIndex(children: CssNode[]): number {
       continue
     }
     if (afterOblique && isAngleValue(child)) {
+      afterOblique = false
+      continue
+    }
+    if (child.type === 'Function' && isShorthandPrefix(children[index + 1])) {
       afterOblique = false
       continue
     }
