@@ -10,7 +10,7 @@
     },
     "packageManager": {
       "name": "pnpm",
-      "version": "12.26.0",
+      "version": "12.29.0",
       "onFail": "download"
     }
   },
@@ -35,7 +35,7 @@
     "eslint": "10.17.0",
     "installed-check": "11.0.0",
     "knip": "6.55.0",
-    "lint-staged": "17.6.3",
+    "lint-staged": "17.7.0",
     "pkg-pr-new": "0.0.95",
     "simple-git-hooks": "2.14.0",
     "typescript": "6.0.3"
