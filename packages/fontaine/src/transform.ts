@@ -9,7 +9,7 @@ import { parse, walk } from 'css-tree'
 import { anyOf, char, createRegExp, exactly, oneOrMore } from 'magic-regexp'
 import MagicString from 'magic-string'
 import { createUnplugin } from 'unplugin'
-import { cssWideKeywords, extractFontFamily, generateFallbackName, generateFontFace, genericCSSFamilies, PARSE_OPTIONS, parseCssValue, parseFontFaceRule, withoutQueryOrFragment, withoutQuotes } from './css'
+import { cssWideKeywords, extractFontFamily, generateFallbackName, generateFontFace, genericCSSFamilies, isBoldFontWeight, PARSE_OPTIONS, parseCssValue, parseFontFaceRule, withoutQueryOrFragment, withoutQuotes } from './css'
 import { resolveCategoryFallbacks } from './fallbacks'
 import { getMetricsForFamily, readMetricsForSource } from './metrics'
 
@@ -389,6 +389,7 @@ export const FontaineTransform: ReturnType<typeof createUnplugin<FontaineTransfo
               name: fallbackName(family),
               font: fallback,
               metrics: fallbackMetrics,
+              bold: isBoldFontWeight(properties['font-weight']),
               ...properties,
             })
             const key = `${index}:${fontFace}`

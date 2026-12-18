@@ -116,22 +116,22 @@ describe('fontaine transform', () => {
     }`)).toMatchInlineSnapshot(`
       "@font-face {
         font-family: "Poppins fallback";
-        src: local("Segoe UI"), local("Segoe UI Regular"), local("SegoeUI-Regular"), local("SegoeUI");
-        size-adjust: 112.7753%;
-        ascent-override: 93.1055%;
-        descent-override: 31.0352%;
-        line-gap-override: 8.8672%;
+        src: local("Segoe UI Bold"), local("SegoeUI-Bold");
+        size-adjust: 105.2415%;
+        ascent-override: 99.7705%;
+        descent-override: 33.2568%;
+        line-gap-override: 9.502%;
         font-weight: 700;
         font-style: oblique 10deg;
         font-stretch: 75%;
       }
       @font-face {
         font-family: "Poppins fallback";
-        src: local("Arial"), local("Arial Regular"), local("Arial-Regular"), local("ArialMT");
-        size-adjust: 112.1577%;
-        ascent-override: 93.6182%;
-        descent-override: 31.2061%;
-        line-gap-override: 8.916%;
+        src: local("Arial Bold"), local("Arial-Bold"), local("Arial-BoldMT");
+        size-adjust: 104.1709%;
+        ascent-override: 100.7959%;
+        descent-override: 33.5986%;
+        line-gap-override: 9.5996%;
         font-weight: 700;
         font-style: oblique 10deg;
         font-stretch: 75%;
