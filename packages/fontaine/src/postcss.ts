@@ -1,7 +1,7 @@
 import type { AtRule, Declaration, Node, Plugin, Result } from 'postcss'
 import type { FontFaceMetrics, FontProperties } from './css'
 import type { FontCategory } from './fallbacks'
-import { cssWideKeywords, extractFontFamily, extractSrcUrls, fontProperties, generateFallbackName, generateFontFace, genericCSSFamilies, parseCssValue, withoutQueryOrFragment } from './css'
+import { cssWideKeywords, extractFontFamily, extractSrcUrls, fontProperties, generateFallbackName, generateFontFace, genericCSSFamilies, isBoldFontWeight, parseCssValue, withoutQueryOrFragment } from './css'
 import { resolveCategoryFallbacks } from './fallbacks'
 import { getMetricsForFamily, readMetricsForSource } from './metrics'
 
@@ -157,6 +157,7 @@ function fontaine(options: FontainePostcssOptions): Plugin {
               name: fallbackName(family),
               font: fallback,
               metrics: fallbackMetrics,
+              bold: isBoldFontWeight(properties['font-weight']),
               ...properties,
             }) + css
           }

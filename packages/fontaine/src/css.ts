@@ -129,6 +129,16 @@ export interface FontProperties {
   'font-stretch'?: string
 }
 
+export function isBoldFontWeight(weight?: string): boolean {
+  if (!weight)
+    return false
+
+  const normalized = weight.toLowerCase()
+  return normalized === 'bold'
+    || normalized === 'bolder'
+    || Number.parseFloat(normalized) >= 600
+}
+
 export interface ParsedFontFace {
   index: number
   family: string
