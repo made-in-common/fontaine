@@ -319,6 +319,7 @@ interface FallbackOptions {
 
   /**
    * Use the bold face of the fallback font, sized with `metrics.bold` where it is set.
+   * Defaults to `true` for a `font-weight` of 600 and above if `metrics.bold` is set.
    * @optional
    */
   bold?: boolean
@@ -345,12 +346,16 @@ export type FontFaceMetrics = Pick<
  * @returns {string} - The full `@font-face` CSS declaration.
  */
 export function generateFontFace(metrics: FontFaceMetrics, fallback: FallbackOptions) {
-  const { name: fallbackName, font: fallbackFontName, metrics: fallbackMetrics, bold, ...properties } = fallback
+  const { name: fallbackName, font: fallbackFontName, metrics: fallbackMetrics, bold: explicitBold, ...properties } = fallback
+  const weight = properties['font-weight']
+  // Browsers render weights of 600 and above with the bold face of a regular/bold family.
+  const inferredBold = explicitBold === undefined && !!fallbackMetrics?.bold && (weight === 'bold' || Number.parseFloat(weight) >= 600)
+  const bold = explicitBold ?? inferredBold
 
   // Credits to: https://github.com/seek-oss/capsize/blob/master/packages/core/src/createFontStack.ts
 
   // Calculate size adjust
-  const preferredFontXAvgRatio = metrics.xWidthAvg / metrics.unitsPerEm
+  const preferredFontXAvgRatio = ((inferredBold && metrics.bold) || metrics).xWidthAvg / metrics.unitsPerEm
   const fallbackFontXAvgRatio = fallbackMetrics
     ? ((bold && fallbackMetrics.bold) || fallbackMetrics).xWidthAvg / fallbackMetrics.unitsPerEm
     : 1
