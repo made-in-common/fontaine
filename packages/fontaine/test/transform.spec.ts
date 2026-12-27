@@ -116,22 +116,22 @@ describe('fontaine transform', () => {
     }`)).toMatchInlineSnapshot(`
       "@font-face {
         font-family: "Poppins fallback";
-        src: local("Segoe UI"), local("Segoe UI Regular"), local("SegoeUI-Regular"), local("SegoeUI");
-        size-adjust: 112.7753%;
-        ascent-override: 93.1055%;
-        descent-override: 31.0352%;
-        line-gap-override: 8.8672%;
+        src: local("Segoe UI Bold"), local("SegoeUI-Bold");
+        size-adjust: 108.3988%;
+        ascent-override: 96.8646%;
+        descent-override: 32.2882%;
+        line-gap-override: 9.2252%;
         font-weight: 700;
         font-style: oblique 10deg;
         font-stretch: 75%;
       }
       @font-face {
         font-family: "Poppins fallback";
-        src: local("Arial"), local("Arial Regular"), local("Arial-Regular"), local("ArialMT");
-        size-adjust: 112.1577%;
-        ascent-override: 93.6182%;
-        descent-override: 31.2061%;
-        line-gap-override: 8.916%;
+        src: local("Arial Bold"), local("Arial-Bold"), local("Arial-BoldMT");
+        size-adjust: 107.296%;
+        ascent-override: 97.8601%;
+        descent-override: 32.62%;
+        line-gap-override: 9.32%;
         font-weight: 700;
         font-style: oblique 10deg;
         font-stretch: 75%;
@@ -144,6 +144,25 @@ describe('fontaine transform', () => {
         font-stretch: 75%;
           }"
     `)
+  })
+
+  it.each([
+    ['400', 'local("Arial"), local("Arial Regular"), local("Arial-Regular"), local("ArialMT")', '112.1577%'],
+    ['100 900', 'local("Arial"), local("Arial Regular"), local("Arial-Regular"), local("ArialMT")', '112.1577%'],
+    ['600', 'local("Arial Bold"), local("Arial-Bold"), local("Arial-BoldMT")', '107.296%'],
+    ['bold', 'local("Arial Bold"), local("Arial-Bold"), local("Arial-BoldMT")', '107.296%'],
+  ])('should match the fallback face to `font-weight: %s`', async (weight, src, sizeAdjust) => {
+    const result = await transform(`
+      @font-face {
+        font-family: Poppins;
+        src: url('poppins.ttf');
+        font-weight: ${weight};
+      }
+    `, {
+      fallbacks: ['Arial'],
+    })
+    expect(result).toContain(`src: ${src};`)
+    expect(result).toContain(`size-adjust: ${sizeAdjust};`)
   })
 
   it('should read metrics from URLs', async () => {
